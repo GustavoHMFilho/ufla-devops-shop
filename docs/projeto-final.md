@@ -68,4 +68,105 @@ Detalhes em [seguranca.md](seguranca.md).
 
 - O [README](../README.md) é a porta de entrada: pré-requisitos, passo a passo, URLs, arquitetura, problemas comuns.
 - O passo a passo é **testado automaticamente**.
-- O PR mostra as evidências das execuções (logs do CI e do workflow Reprodutibilidade).
+- Evidências reais abaixo.
+
+## Evidências
+
+### README seguido literalmente numa máquina limpa
+
+Execução: [Reprodutibilidade, run 47130145858](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/runs/47130145858/job/144337301173), revisão `1f8f20c`, runner `ubuntu-latest` sem nada instalado além do Docker.
+
+O workflow extraiu do README os 4 comandos do bloco "passo a passo":
+
+```
+     1	git clone https://github.com/GustavoHMFilho/ufla-devops-shop.git
+     2	cd ufla-devops-shop
+     3	bash plataforma.sh subir
+     4	bash plataforma.sh verificar
+```
+
+Saída do `subir` (trecho):
+
+```
+==> Pre-requisitos
+  [ok] docker  29.4.2
+  baixando kind v0.33.0...        [ok] kind    v0.33.0
+  baixando kubectl v1.37.3...     [ok] kubectl v1.37.3
+  baixando helm v3.22.1...        [ok] helm    v3.22.1
+==> Imagem da aplicacao
+  [aviso] ghcr.io/gustavohmfilho/ufla-devops-shop:src-202fc4755431 ainda nao foi publicada; construindo localmente a partir do Dockerfile
+==> Aplicacoes no Argo CD (GitOps)
+  [ok] ufla-shop-staging: Synced/Healthy
+  [ok] ufla-shop-production: Synced/Healthy
+==> Loja
+  [ok] production: {"aplicacao":"ufla-devops-shop","versao":"src-202fc4755431","banco":"postgresql",...}
+  [ok] staging:    {"aplicacao":"ufla-devops-shop","versao":"src-202fc4755431","banco":"postgresql",...}
+Plataforma no ar em 218 s.
+  Grafana             http://grafana.localhost:8080       admin / (oculta no CI)
+```
+
+Saída do `verificar`:
+
+```
+==> Cluster e GitOps
+  [ok] no do kind Ready
+  [ok] Argo CD: ufla-shop-production Synced/Healthy
+  [ok] Argo CD: ufla-shop-staging Synced/Healthy
+  [ok] Argo CD com prune e selfHeal
+==> Aplicacao de ponta a ponta
+  [ok] production /ready = 200 (banco e cache ok)
+  [ok] production usa PostgreSQL
+  [ok] staging /ready = 200
+  [ok] escrita e leitura no banco (POST + busca)
+  [ok] HPA de production ativo (2 a 4 replicas)
+==> Observabilidade
+  [ok] Prometheus raspa a API em production
+  [ok] Prometheus raspa a API em staging
+  [ok] regras de SLO carregadas (queima rapida, media e lenta)
+  [ok] alerta de erro 5xx carregado
+  [ok] SLI de disponibilidade calculado (com trafego de usuario)
+  [ok] Grafana: painel de golden signals
+  [ok] Grafana: painel de SLO
+  [ok] Alertmanager roteia para o plantao (plantao-loja)
+==> Seguranca
+  [ok] API roda como usuario nao-root
+  [ok] API com sistema de arquivos somente leitura
+  [ok] NetworkPolicy isola o PostgreSQL
+  [ok] namespace com Pod Security Admission
+  [ok] nenhum Secret em texto aberto no Git
+
+22 de 22 verificacoes passaram.
+```
+
+### Incidente simulado: o alerta dispara e chega ao plantão
+
+```
+==> Incidente simulado em production (300s de trafego, ~25% para /api/erro)
+  [14:48:42] carga iniciada: 3 clientes em /api/produtos e 1 em /api/erro
+  [14:48:42] UflaShopErros5xxAltos: inactive  (erro 5m: 0%, queima do orcamento 5m: 0x)
+  [14:49:22] UflaShopErros5xxAltos: pending  (erro 5m: 29.77%, queima do orcamento 5m: 59.54x)
+  [14:50:22] UflaShopErros5xxAltos: firing  (erro 5m: 26.31%, queima do orcamento 5m: 52.63x)
+
+  Notificacoes recebidas pelo plantao (webhook):
+    [14:50:24] NOTIFICACAO FIRING   UflaShopErros5xxAltos ns=production severity=warning inicio=2026-12-03T14:50:14.278Z | ufla-shop: 26.32% das respostas com erro 5xx em production
+```
+
+Do início do erro até a notificação foram **1 min 42 s**. A queima de ~53x mostra o impacto no SLO: nesse ritmo, o orçamento de 30 dias acabaria em ~14 horas.
+
+### Pipeline
+
+[CI, run 47130145855](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/runs/47130145855): todos os jobs verdes.
+- Testes em Python 3.11 e 3.12.
+- `versao --verificar`, shellcheck e hadolint.
+- `helm lint`/`template`, kubeconform e `promtool check rules`.
+- Painéis do Grafana e `terraform validate`.
+- Trivy (segredos e imagem) e SBOM.
+
+### O que a primeira execução pegou
+
+A primeira execução do workflow Reprodutibilidade ([run 47128505066](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/runs/47128505066)) terminou com **21 de 22**:
+- **O que falhou:** a checagem do SLI rodou logo depois do `subir`. Nesse momento ainda não havia tráfego de usuário na janela, e a regra de gravação não tinha série.
+- **Correção (`1f8f20c`):** o `verificar` passou a gerar tráfego e esperar até 2 min pela série.
+- **Ajuste extra:** as senhas descartáveis deixaram de aparecer no log público do CI.
+
+Esse é exatamente o tipo de falha que só aparece numa máquina limpa, e por isso o teste existe.
