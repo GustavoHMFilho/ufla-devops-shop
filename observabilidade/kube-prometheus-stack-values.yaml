@@ -1,0 +1,55 @@
+# Valores do kube-prometheus-stack usados na Atividade 12.
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 1d
+    # enxerga ServiceMonitor/PrometheusRule de QUALQUER release/namespace
+    # (os da loja vem do chart charts/ufla-shop)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+alertmanager:
+  config:
+    global:
+      resolve_timeout: 2m
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 1h
+      routes:
+        # tudo que e da loja vai para o plantao da loja (webhook)
+        - receiver: plantao-loja
+          matchers: ['servico="ufla-shop"']
+    receivers:
+      - name: "null"
+      - name: plantao-loja
+        webhook_configs:
+          - url: http://receptor-alertas.monitoring.svc:8080/
+            send_resolved: true
+
+grafana:
+  grafana.ini:
+    # leitura anonima so para o CI tirar o print do painel
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+
+# componentes do control-plane que o kind nao expoe: so gerariam alerta falso
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
