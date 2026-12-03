@@ -1,0 +1,21 @@
+# O PostgreSQL so aceita conexoes dos pods da API do mesmo namespace.
+# (o kindnet do kind >= 0.24 aplica NetworkPolicy)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  labels:
+    {{- include "ufla.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ufla-shop
+      ports:
+        - protocol: TCP
+          port: 5432

@@ -27,6 +27,13 @@ spec:
         # mudou o ConfigMap no Git -> muda o hash -> rollout dos pods
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
+      automountServiceAccountToken: false   # a API nao fala com o Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001        # o appuser criado no Dockerfile
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api
           image: "{{ .Values.imagem.repositorio }}:{{ .Values.imagem.tag }}"
@@ -59,5 +66,17 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.recursos.api | nindent 12 }}
+      volumes:
+        - name: tmp           # unico lugar gravavel do container
+          emptyDir:
+            sizeLimit: 64Mi

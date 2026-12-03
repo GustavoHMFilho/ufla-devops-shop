@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "ufla.labels" . | nindent 4 }}
 data:
-  APP_VERSION: {{ .Values.app.versao | quote }}
+  APP_VERSION: {{ .Values.app.versao | default .Values.imagem.tag | quote }}
   CACHE_TTL: {{ .Values.app.cacheTtl | quote }}
   POSTGRES_DB: {{ .Values.postgres.banco | quote }}
   POSTGRES_USER: {{ .Values.postgres.usuario | quote }}

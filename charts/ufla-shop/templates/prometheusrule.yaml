@@ -1,52 +1,118 @@
 {{- if and .Values.observabilidade.habilitada (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
 {{- $o := .Values.observabilidade }}
+{{- $slo := $o.slo }}
+{{- $usuario := `route!~"/health|/ready"` }}
+# SLO declarado em docs/slo.md:
+#   disponibilidade: {{ $slo.disponibilidade }} das requisicoes de usuario sem 5xx, em 30 dias
+#   latencia:        {{ $slo.latenciaObjetivo }} das requisicoes abaixo de {{ $slo.latenciaLimite }} s, em 30 dias
+# Alertas por taxa de queima do orcamento em multiplas janelas (Google SRE Workbook, cap. 5).
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: ufla-shop
   labels:
     {{- include "ufla.labels" . | nindent 4 }}
-    release: kube-prometheus-stack
+    release: kps
 spec:
   groups:
-    - name: ufla-shop.red
+    - name: ufla-shop.sli
       rules:
-        # trafego de usuario: as probes do kubelet (/health, /ready) ficam fora
+        {{- range $janela := list "5m" "30m" "1h" "2h" "6h" "1d" "3d" "30d" }}
+        # SLI de disponibilidade: fracao de respostas que NAO sao 5xx (probes fora)
+        - record: ufla_shop:sli_disponibilidade:ratio_rate{{ $janela }}
+          expr: |
+            sum by (namespace) (rate(http_requests_total{ {{- $usuario }},status!~"5.."}[{{ $janela }}]))
+            /
+            sum by (namespace) (rate(http_requests_total{ {{- $usuario }}}[{{ $janela }}]))
+        # taxa de queima: 1 = gastando o orcamento exatamente no ritmo de 30 dias
+        - record: ufla_shop:queima_orcamento:rate{{ $janela }}
+          expr: (1 - ufla_shop:sli_disponibilidade:ratio_rate{{ $janela }}) / (1 - {{ $slo.disponibilidade }})
+        {{- end }}
+        {{- range $janela := list "5m" "1h" "30d" }}
+        # SLI de latencia: fracao das requisicoes abaixo do limite
+        - record: ufla_shop:sli_latencia:ratio_rate{{ $janela }}
+          expr: |
+            sum by (namespace) (rate(http_request_duration_seconds_bucket{ {{- $usuario }},le="{{ $slo.latenciaLimite }}"}[{{ $janela }}]))
+            /
+            sum by (namespace) (rate(http_request_duration_seconds_count{ {{- $usuario }}}[{{ $janela }}]))
+        - record: ufla_shop:queima_orcamento_latencia:rate{{ $janela }}
+          expr: (1 - ufla_shop:sli_latencia:ratio_rate{{ $janela }}) / (1 - {{ $slo.latenciaObjetivo }})
+        {{- end }}
+        # janela curta para o alerta de sintoma
         - record: ufla_shop:http_requests:rate2m
-          expr: sum by (namespace) (rate(http_requests_total{route!~"/health|/ready"}[2m]))
-        - record: ufla_shop:http_errors_5xx:rate2m
-          expr: sum by (namespace) (rate(http_requests_total{route!~"/health|/ready",status=~"5.."}[2m]))
+          expr: sum by (namespace) (rate(http_requests_total{ {{- $usuario }}}[2m]))
         - record: ufla_shop:http_errors_5xx:ratio2m
-          expr: ufla_shop:http_errors_5xx:rate2m / ufla_shop:http_requests:rate2m
-        - record: ufla_shop:http_latency_p95:2m
-          expr: histogram_quantile(0.95, sum by (namespace, le) (rate(http_request_duration_seconds_bucket{route!~"/health|/ready"}[2m])))
+          expr: |
+            sum by (namespace) (rate(http_requests_total{ {{- $usuario }},status=~"5.."}[2m]))
+            /
+            ufla_shop:http_requests:rate2m
 
+    - name: ufla-shop.slo
+      rules:
+        - alert: UflaShopSLOQueimaRapida
+          # 14,4x por 1 h = 2% do orcamento de 30 dias em uma hora
+          expr: |
+            ufla_shop:queima_orcamento:rate1h > 14.4
+            and ufla_shop:queima_orcamento:rate5m > 14.4
+          for: 2m
+          labels: {severity: critical, servico: ufla-shop, slo: disponibilidade}
+          annotations:
+            summary: "ufla-shop ({{ "{{" }} $labels.namespace {{ "}}" }}): orcamento de erro queimando {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}x mais rapido que o sustentavel"
+            description: "No ritmo da ultima hora, o orcamento de 30 dias do SLO de {{ $slo.disponibilidade }} acaba em menos de 2 dias. Acione o plantao."
+            runbook_url: {{ $o.runbookUrl | quote }}
+        - alert: UflaShopSLOQueimaMedia
+          # 6x por 6 h = 5% do orcamento em seis horas
+          expr: |
+            ufla_shop:queima_orcamento:rate6h > 6
+            and ufla_shop:queima_orcamento:rate30m > 6
+          for: 15m
+          labels: {severity: critical, servico: ufla-shop, slo: disponibilidade}
+          annotations:
+            summary: "ufla-shop ({{ "{{" }} $labels.namespace {{ "}}" }}): queima de {{ "{{" }} $value | printf \"%.1f\" {{ "}}" }}x sustentada por horas"
+            description: "No ritmo das ultimas 6 h, o orcamento de 30 dias acaba em ~5 dias."
+            runbook_url: {{ $o.runbookUrl | quote }}
+        - alert: UflaShopSLOQueimaLenta
+          # 1x por 3 d = o orcamento inteiro iria embora no mes; vira tarefa, nao pagina
+          expr: |
+            ufla_shop:queima_orcamento:rate3d > 1
+            and ufla_shop:queima_orcamento:rate6h > 1
+          for: 1h
+          labels: {severity: warning, servico: ufla-shop, slo: disponibilidade}
+          annotations:
+            summary: "ufla-shop ({{ "{{" }} $labels.namespace {{ "}}" }}): o SLO de disponibilidade nao fecha o mes nesse ritmo"
+            description: "Abra uma tarefa: erros pequenos e constantes consomem o orcamento de 30 dias."
+            runbook_url: {{ $o.runbookUrl | quote }}
+        - alert: UflaShopSLOLatencia
+          # mais de 30% das requisicoes acima do limite por 1 h (6x o orcamento de 5%)
+          expr: |
+            ufla_shop:queima_orcamento_latencia:rate1h > 6
+            and ufla_shop:queima_orcamento_latencia:rate5m > 6
+          for: 5m
+          labels: {severity: warning, servico: ufla-shop, slo: latencia}
+          annotations:
+            summary: "ufla-shop ({{ "{{" }} $labels.namespace {{ "}}" }}): requisicoes acima de {{ $slo.latenciaLimite }} s consumindo o orcamento de latencia"
+            description: "Mais de 30% das requisicoes da ultima hora passaram de {{ $slo.latenciaLimite }} s (objetivo: {{ $slo.latenciaObjetivo }} abaixo)."
+            runbook_url: {{ $o.runbookUrl | quote }}
+
+    - name: ufla-shop.sintomas
+      rules:
         - alert: UflaShopErros5xxAltos
-          # mais de {{ $o.alerta5xx.limiar }} das respostas com 5xx, com trafego minimo
-          # (2 erros em 3 requisicoes de madrugada nao acordam ninguem)
+          # sintoma rapido: aparece em ~2 min, antes das janelas do SLO
           expr: |
             ufla_shop:http_errors_5xx:ratio2m > {{ $o.alerta5xx.limiar }}
             and ufla_shop:http_requests:rate2m > {{ $o.alerta5xx.trafegoMinimo }}
           for: {{ $o.alerta5xx.para }}
-          labels:
-            severity: critical
-            servico: ufla-shop
+          labels: {severity: warning, servico: ufla-shop}
           annotations:
             summary: "ufla-shop: {{ "{{" }} $value | humanizePercentage {{ "}}" }} das respostas com erro 5xx em {{ "{{" }} $labels.namespace {{ "}}" }}"
-            description: >-
-              A fracao de respostas 5xx esta acima de {{ $o.alerta5xx.limiar }} ha mais de
-              {{ $o.alerta5xx.para }}. Usuarios estao recebendo erro. Veja o painel
-              "ufla-shop — Golden signals" (paineis "Erros 5xx por rota" e "Taxa de erro 5xx").
+            description: "Mais de {{ $o.alerta5xx.limiar }} das respostas com 5xx ha {{ $o.alerta5xx.para }}. Veja o painel ufla-shop - Golden signals (Erros 5xx por rota)."
             runbook_url: {{ $o.runbookUrl | quote }}
-
-        - alert: UflaShopLatenciaAlta
-          expr: ufla_shop:http_latency_p95:2m > {{ $o.alertaLatencia.p95Segundos }}
-          for: {{ $o.alertaLatencia.para }}
-          labels:
-            severity: warning
-            servico: ufla-shop
+        - alert: UflaShopApiFora
+          expr: sum by (namespace) (up{job="ufla-shop"}) == 0
+          for: 2m
+          labels: {severity: critical, servico: ufla-shop}
           annotations:
-            summary: "ufla-shop: p95 de {{ "{{" }} $value | humanizeDuration {{ "}}" }} em {{ "{{" }} $labels.namespace {{ "}}" }}"
-            description: A latencia p95 passou de {{ $o.alertaLatencia.p95Segundos }}s por {{ $o.alertaLatencia.para }}.
+            summary: "ufla-shop ({{ "{{" }} $labels.namespace {{ "}}" }}): nenhuma replica da API responde ao Prometheus"
+            description: "Todos os alvos da API estao fora ha 2 min. Veja kubectl get pods e os eventos do Deployment."
             runbook_url: {{ $o.runbookUrl | quote }}
 {{- end }}
