@@ -49,8 +49,10 @@ jobs:
       - name: loja.local no /etc/hosts e o hey
         run: |
           echo "127.0.0.1 loja.local" | sudo tee -a /etc/hosts
-          curl -sSLo hey https://hey-release.s3.us-east-2.amazonaws.com/hey_linux_amd64
-          sudo install -m 0755 hey /usr/local/bin/hey
+          # o binario antigo no S3 saiu do ar; compila a partir do codigo (Go ja vem no runner)
+          go install github.com/rakyll/hey@latest
+          sudo install -m 0755 "$(go env GOPATH)/bin/hey" /usr/local/bin/hey
+          hey 2>&1 | head -n 2 || true
 
       - name: Executar o roteiro e capturar evidencias
         run: bash scripts/atividade-10.sh
