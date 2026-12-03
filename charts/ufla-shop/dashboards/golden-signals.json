@@ -36,10 +36,10 @@
     },
     "enable": true,
     "iconColor": "red",
-    "name": "Alerta 5xx",
-    "expr": "ALERTS{alertname=\"UflaShopErros5xxAltos\",namespace=\"$namespace\",alertstate=\"firing\"}",
+    "name": "Alertas da loja",
+    "expr": "ALERTS{servico=\"ufla-shop\",namespace=\"$namespace\",alertstate=\"firing\"}",
     "step": "15s",
-    "titleFormat": "UflaShopErros5xxAltos",
+    "titleFormat": "{{alertname}}",
     "textFormat": "alerta disparado"
    }
   ]
@@ -371,8 +371,8 @@
   {
    "id": 6,
    "type": "stat",
-   "title": "Alerta 5xx",
-   "description": "1 = alerta UflaShopErros5xxAltos disparado.",
+   "title": "Alertas disparados",
+   "description": "Quantos alertas da loja (SLO e sintomas) estao em firing agora.",
    "datasource": {
     "type": "prometheus",
     "uid": "${ds}"
@@ -389,7 +389,7 @@
       "type": "prometheus",
       "uid": "${ds}"
      },
-     "expr": "sum(ALERTS{alertname=\"UflaShopErros5xxAltos\",namespace=\"$namespace\",alertstate=\"firing\"}) or vector(0)",
+     "expr": "count(ALERTS{servico=\"ufla-shop\",namespace=\"$namespace\",alertstate=\"firing\"}) or vector(0)",
      "legendFormat": "firing",
      "refId": "A",
      "range": true
@@ -419,9 +419,6 @@
        "options": {
         "0": {
          "text": "OK"
-        },
-        "1": {
-         "text": "FIRING"
         }
        }
       }
