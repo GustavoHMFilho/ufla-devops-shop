@@ -117,7 +117,7 @@ module "redis" {
   aliases    = ["cache"]
   rotulos    = merge(local.rotulos, { "papel" = "cache" })
   memoria_mb = 128
-  comando    = ["redis-server", "--save", "", "--appendonly", "no"]
+  comando    = ["redis-server", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
 
   healthcheck = {
     teste = ["CMD", "redis-cli", "ping"]
