@@ -1,0 +1,17 @@
+# Gerado pelo Terraform (infra/terraform/nginx.conf.tftpl): uma linha por replica da API.
+upstream api {
+%{ for nome in apis ~}
+    server ${nome}:8000 max_fails=2 fail_timeout=5s;
+%{ endfor ~}
+}
+
+server {
+    listen 80;
+
+    location / {
+        proxy_pass http://api;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_next_upstream error timeout http_502 http_503;
+    }
+}
