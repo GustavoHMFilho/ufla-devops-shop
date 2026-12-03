@@ -385,6 +385,9 @@ cmd_urls() {
   local graf argo
   graf="$(k -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d 2>/dev/null || echo '?')"
   argo="$(k -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null || echo '?')"
+  if [[ -n "${CI:-}" ]]; then  # log de CI e publico: nao imprime as senhas (descartaveis, mas ainda assim)
+    graf="(oculta no CI)"; argo="(oculta no CI)"
+  fi
   cat <<EOF
 
   Loja (production)   http://loja.localhost:${PORTA_HTTP}
@@ -410,6 +413,15 @@ cmd_verificar() {
     else printf '  %s[falhou]%s %s\n' "$VERMELHO" "$RESET" "$desc"; falhas=$(( falhas + 1 )); fi
   }
   igual() { [[ "$1" == "$2" ]]; }
+  sli_disponivel() {  # gera trafego de usuario e espera a regra de gravacao ter valor (ate 2 min)
+    local i
+    for i in $(seq 1 24); do
+      http loja.localhost /api/produtos -o /dev/null
+      [[ -n "$(prom_valor 'ufla_shop:sli_disponibilidade:ratio_rate5m{namespace="production"}')" ]] && return 0
+      sleep 5
+    done
+    return 1
+  }
   contem() { grep -q -- "$2" <<<"$1"; }
 
   [[ -x "$KUBECTL" ]] || falha "rode antes: bash plataforma.sh subir"
@@ -440,7 +452,7 @@ cmd_verificar() {
   regras="$(http prometheus.localhost /api/v1/rules)"
   checar "regras de SLO carregadas (queima rapida, media e lenta)" contem "$regras" '"name":"UflaShopSLOQueimaLenta"'
   checar "alerta de erro 5xx carregado" contem "$regras" '"name":"UflaShopErros5xxAltos"'
-  checar "SLI de disponibilidade calculado" test -n "$(prom_valor 'ufla_shop:sli_disponibilidade:ratio_rate1h{namespace="production"}')"
+  checar "SLI de disponibilidade calculado (com trafego de usuario)" sli_disponivel
   local senha
   senha="$(k -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
   checar "Grafana: painel de golden signals" contem "$(http grafana.localhost '/api/search?query=ufla-shop' -u "admin:${senha}")" '"uid":"ufla-golden-signals"'
