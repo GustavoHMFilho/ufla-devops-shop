@@ -47,3 +47,17 @@ hpa:
 segredo:
   nome: ufla-shop-secret
   encryptedData: {}
+
+# Observabilidade (Atividade 12). Os objetos do Prometheus Operator so sao
+# gerados se o cluster tiver as CRDs (kube-prometheus-stack instalado).
+observabilidade:
+  habilitada: true
+  intervalo: 15s
+  runbookUrl: https://github.com/GustavoHMFilho/ufla-devops-shop/blob/atividade-12/docs/runbook-erros-5xx.md
+  alerta5xx:
+    limiar: 0.05          # 5% das respostas
+    para: 1m
+    trafegoMinimo: 0.5    # req/s
+  alertaLatencia:
+    p95Segundos: 0.5
+    para: 5m
