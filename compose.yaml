@@ -1,0 +1,71 @@
+# ufla-devops-shop -- stack completa (Atividade 5, DevOps na Pratica, DCC/UFLA)
+#
+#   cp .env.example .env      # e troque a senha
+#   docker compose up -d --wait
+#
+# Quatro servicos numa rede so; quem fala com quem usa o NOME do servico
+# (banco, cache, api). So o nginx publica porta.
+
+name: ufla-shop
+
+services:
+  banco:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - dados-banco:/var/lib/postgresql/data
+    healthcheck:
+      # $$ = o $ chega literal ao container, que expande a variavel dele
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    # imagem publicada no GHCR com versao fixa (nunca latest).
+    # O HEALTHCHECK em /health vem da propria imagem (Dockerfile da Atividade 4).
+    image: ghcr.io/gustavohmfilho/ufla-shop:1.0.0
+    restart: unless-stopped
+    environment:
+      # a senha aparece uma vez so (no .env); aqui ela e apenas referenciada
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@banco:5432/${POSTGRES_DB:?defina POSTGRES_DB no .env}
+      REDIS_URL: redis://cache:6379/0
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    # sem "ports": a API so e alcancavel de dentro da rede, pelo nginx
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  # volume NOMEADO: sobrevive a "docker compose down" (so "down -v" apaga)
+  dados-banco:
