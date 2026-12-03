@@ -1,7 +1,7 @@
 def test_health_responde_sem_dependencias(cliente):
     resp = cliente.get("/health")
     assert resp.status_code == 200
-    assert resp.json()["status"] == "ok"
+    assert resp.json()["status"] == "quebrado"  # quebrado de proposito (Atividade 6)
     assert "versao" in resp.json()
 
 
