@@ -1,0 +1,63 @@
+# CI do ufla-devops-shop -- Atividade 6 (DevOps na Pratica, DCC/UFLA)
+#
+# Roda em todo Pull Request: lint (ruff), testes (pytest) e cobertura,
+# em duas versoes de Python. Os dois jobs da matriz sao "status checks"
+# exigidos pela protecao da main: PR vermelho nao entra.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]   # para o badge refletir o estado da main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# um push novo no mesmo PR cancela a execucao antiga
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: lint e testes (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false        # uma versao quebrada nao esconde o resultado da outra
+      matrix:
+        python: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python ${{ matrix.python }} (com cache do pip)
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Dependencias
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check --output-format=github .
+
+      - name: Testes e cobertura (pytest)
+        run: |
+          pytest --cov=app --cov-report=term-missing --cov-report=xml \
+                 --cov-fail-under=80
+
+      - name: Relatorio de cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobertura-python-${{ matrix.python }}
+          path: coverage.xml
+          if-no-files-found: ignore

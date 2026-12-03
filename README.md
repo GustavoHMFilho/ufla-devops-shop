@@ -1,5 +1,7 @@
 # ufla-devops-shop
 
+[![CI](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/ci.yml/badge.svg)](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/ci.yml)
+
 Repositório da turma de **DevOps na Prática** — DCC / UFLA.
 
 Prof. Dr. Rafael Serapilha Durelli · [rafael.durelli@ufla.br](mailto:rafael.durelli@ufla.br)
