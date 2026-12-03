@@ -19,8 +19,10 @@ def test_conta_sucesso_e_erro_por_rota_e_status(cliente):
 def test_mede_a_duracao_em_histograma(cliente):
     cliente.get("/api/produtos")
     texto = _metricas(cliente)
-    balde = 'http_request_duration_seconds_bucket{method="GET",route="/api/produtos",le="0.005"}'
-    assert balde in texto
+    baldes = [linha for linha in texto.splitlines()
+              if linha.startswith("http_request_duration_seconds_bucket{")]
+    # a ordem dos rotulos na exposicao muda entre versoes do prometheus-client
+    assert any('route="/api/produtos"' in b and 'le="0.005"' in b for b in baldes)
     assert 'http_request_duration_seconds_count{method="GET",route="/api/produtos"}' in texto
 
 
