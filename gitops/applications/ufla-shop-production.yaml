@@ -1,0 +1,35 @@
+# Application do ArgoCD para o ambiente production.
+# O cluster so muda por commit nesta branch: o ArgoCD le o chart + values do Git
+# e aplica. prune remove o que saiu do Git; selfHeal desfaz alteracao manual.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ufla-shop-production
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/GustavoHMFilho/ufla-devops-shop.git
+    targetRevision: checkpoint-02
+    path: charts/ufla-shop
+    helm:
+      releaseName: ufla-shop
+      valueFiles:
+        - values-production.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: production
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 1m
