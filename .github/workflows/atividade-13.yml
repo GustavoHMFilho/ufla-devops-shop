@@ -1,0 +1,152 @@
+name: Atividade 13 - Terraform
+
+on:
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - "scripts/atividade-13.sh"
+      - ".github/workflows/atividade-13.yml"
+  push:
+    branches: [atividade-13]
+    paths-ignore: ["docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write        # commit do .terraform.lock.hcl gerado no CI
+  pull-requests: write   # comentario com o resultado do plan no PR
+
+concurrency:
+  group: atividade-13-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  verificar:
+    name: terraform fmt, validate e plan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        id: fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform init
+        id: init
+        run: terraform init -no-color
+
+      - name: terraform validate
+        id: validate
+        run: terraform validate -no-color
+
+      - name: terraform plan
+        id: plan
+        run: |
+          set -o pipefail
+          terraform plan -no-color -var ambiente=ci -out=tfplan | tee plan.txt
+          {
+            echo "### terraform plan"
+            echo '```'
+            grep -E "^  # |^Plan:" plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comentar o resultado no PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          FMT: ${{ steps.fmt.outcome }}
+          INIT: ${{ steps.init.outcome }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          PLAN: ${{ steps.plan.outcome }}
+        with:
+          script: |
+            const fs = require('fs');
+            const icone = s => s === 'success' ? '✅' : (s === 'skipped' ? '⏭️' : '❌');
+            let plano = '(sem plan)';
+            try { plano = fs.readFileSync('infra/terraform/plan.txt', 'utf8'); } catch (e) {}
+            const resumo = plano.split('\n').filter(l => /^  # |^Plan:/.test(l)).join('\n');
+            const corpo = [
+              '<!-- terraform-plan-atividade-13 -->',
+              '### Terraform — infra/terraform',
+              '',
+              `| passo | resultado |`,
+              `|---|---|`,
+              `| \`terraform fmt -check\` | ${icone(process.env.FMT)} ${process.env.FMT} |`,
+              `| \`terraform init\` | ${icone(process.env.INIT)} ${process.env.INIT} |`,
+              `| \`terraform validate\` | ${icone(process.env.VALIDATE)} ${process.env.VALIDATE} |`,
+              `| \`terraform plan\` | ${icone(process.env.PLAN)} ${process.env.PLAN} |`,
+              '',
+              '**Recursos no plano:**',
+              '```',
+              resumo || '(nenhum)',
+              '```',
+              '<details><summary>plan completo</summary>',
+              '',
+              '```',
+              plano.slice(-60000),
+              '```',
+              '</details>',
+              '',
+              `_commit ${context.sha.slice(0, 7)} · [run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})_`,
+            ].join('\n');
+            const { data: comentarios } = await github.rest.issues.listComments({
+              ...context.repo, issue_number: context.issue.number });
+            const anterior = comentarios.find(c => c.body.includes('<!-- terraform-plan-atividade-13 -->'));
+            if (anterior) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: anterior.id, body: corpo });
+            } else {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body: corpo });
+            }
+
+  reprodutibilidade:
+    name: apply, destroy e apply de novo
+    needs: verificar
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Provar a reprodutibilidade
+        run: bash scripts/atividade-13.sh
+
+      - name: Versionar o .terraform.lock.hcl (versoes exatas dos providers)
+        if: success()
+        working-directory: infra/terraform
+        run: |
+          terraform providers lock -platform=linux_amd64 -platform=darwin_amd64 \
+            -platform=darwin_arm64 -platform=windows_amd64 > /dev/null
+          git add .terraform.lock.hcl
+          if git diff --cached --quiet; then echo "lock ja versionado e igual"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(terraform): versionar .terraform.lock.hcl [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}" || echo "a branch andou durante o run; o lock entra no proximo"
+
+      - name: Limpar
+        if: always()
+        working-directory: infra/terraform
+        run: terraform destroy -auto-approve -no-color -var ambiente=ci -var porta_publica=8080 -var replicas_api=2 -var versao_app=tf-ci > /dev/null || true
+
+      - name: Publicar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencias-atividade-13-${{ github.sha }}
+          path: evidencias/atividade-13.log
+          retention-days: 30
