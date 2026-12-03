@@ -1,0 +1,50 @@
+# "Plantao" de mentira: recebe o webhook do Alertmanager e imprime no log.
+# Prova que o alerta nao so dispara no Prometheus como chega a alguem.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receptor-alertas
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: receptor-alertas}
+  template:
+    metadata:
+      labels: {app: receptor-alertas}
+    spec:
+      containers:
+        - name: receptor
+          image: python:3.12-alpine
+          ports:
+            - {name: http, containerPort: 8080}
+          command: ["python", "-u", "-c"]
+          args:
+            - |
+              import datetime, http.server, json
+              class H(http.server.BaseHTTPRequestHandler):
+                  def do_POST(self):
+                      corpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                      agora = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
+                      for a in corpo.get("alerts", []):
+                          print(f"[{agora}] NOTIFICACAO {a['status'].upper():8} "
+                                f"{a['labels'].get('alertname')} ns={a['labels'].get('namespace')} "
+                                f"severity={a['labels'].get('severity')} inicio={a.get('startsAt')} "
+                                f"fim={a.get('endsAt')} | {a['annotations'].get('summary')}")
+                      self.send_response(200); self.end_headers()
+                  def log_message(self, *args):
+                      pass
+              http.server.HTTPServer(("", 8080), H).serve_forever()
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: receptor-alertas
+  namespace: monitoring
+spec:
+  selector: {app: receptor-alertas}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

@@ -1,0 +1,8 @@
+# Copie para terraform.tfvars (que NAO vai para o Git) e ajuste.
+ambiente        = "dev"
+porta_publica   = 8080
+replicas_api    = 2
+versao_app      = "tf-local"
+versao_postgres = "16-alpine"
+cache_ttl       = 30
+memoria_api_mb  = 256

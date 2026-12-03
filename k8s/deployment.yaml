@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ufla-shop
+  namespace: ufla-shop
+  labels:
+    app: ufla-shop
+spec:
+  # sem "replicas": quem decide e o HPA (k8s/hpa.yaml). Com replicas fixo,
+  # todo "kubectl apply" desfaria a escala do HPA.
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: ufla-shop
+  template:
+    metadata:
+      labels:
+        app: ufla-shop
+    spec:
+      containers:
+        - name: api
+          image: ufla-shop:sha-atividade-10
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          # tudo vem do ConfigMap e do Secret; nenhum valor fixo aqui
+          envFrom:
+            - configMapRef:
+                name: ufla-shop-config
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: ufla-shop-secret, key: POSTGRES_PASSWORD}
+            # montada a partir das variaveis acima -- a senha existe so no Secret
+            - name: DATABASE_URL
+              value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)"
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

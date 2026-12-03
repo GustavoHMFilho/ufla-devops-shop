@@ -1,0 +1,14 @@
+# Configuracao nao sensivel. Tudo que o Deployment e o StatefulSet leem e
+# que nao e segredo mora aqui -- nada de "value:" fixo nos manifests.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ufla-shop-config
+  namespace: ufla-shop
+data:
+  APP_VERSION: "v1"
+  CACHE_TTL: "30"
+  POSTGRES_DB: "loja"
+  POSTGRES_USER: "postgres"
+  POSTGRES_HOST: "postgres"
+  POSTGRES_PORT: "5432"

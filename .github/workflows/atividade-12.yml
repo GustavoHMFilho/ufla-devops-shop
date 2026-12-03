@@ -1,0 +1,140 @@
+name: Atividade 12 - Painel, alerta e incidente
+
+on:
+  push:
+    branches: [atividade-12]
+    paths-ignore: ["docs/**"]
+  workflow_dispatch:
+
+# contents: write -> publica os prints do painel/alerta em docs/img/atividade-12
+permissions:
+  contents: write
+
+concurrency:
+  group: atividade-12
+  cancel-in-progress: false
+
+jobs:
+  testes:
+    name: Lint e testes (inclui as metricas RED)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check app tests
+      - run: pytest
+
+  observabilidade:
+    name: kube-prometheus-stack, painel, alerta 5xx e incidente simulado
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Construir a imagem instrumentada
+        id: img
+        run: |
+          TAG="a12-${GITHUB_SHA::7}"
+          docker build -t "ufla-shop:$TAG" .
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Criar kind (control-plane com portas 80/443 + 2 workers)
+        uses: helm/kind-action@v1.12.0
+        with:
+          config: gitops/kind-config.yaml
+          cluster_name: atividade-12
+
+      - name: Carregar a imagem nos nos
+        run: kind load docker-image "ufla-shop:${{ steps.img.outputs.tag }}" --name atividade-12
+
+      - name: Ingress NGINX
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+          kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type=merge \
+            -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true","kubernetes.io/os":"linux"}}}}}'
+          kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s
+
+      - name: metrics-server (HPA)
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
+      - name: Sealed Secrets com a chave do repositorio
+        env:
+          SEALED_KEY: ${{ secrets.SEALED_SECRETS_KEY }}
+        run: |
+          printf '%s\n' "$SEALED_KEY" > "$RUNNER_TEMP/ss.key"
+          kubectl -n kube-system create secret tls sealed-secrets-chave-repo \
+            --cert=gitops/sealed-secrets/pub-cert.pem --key="$RUNNER_TEMP/ss.key"
+          rm -f "$RUNNER_TEMP/ss.key"
+          kubectl -n kube-system label secret sealed-secrets-chave-repo sealedsecrets.bitnami.com/sealed-secrets-key=active
+          kubectl apply -f https://github.com/bitnami-labs/sealed-secrets/releases/latest/download/controller.yaml
+          kubectl -n kube-system rollout status deployment/sealed-secrets-controller --timeout=180s
+
+      - name: kube-prometheus-stack
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo update
+          helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+            -n monitoring --create-namespace \
+            -f observabilidade/kube-prometheus-stack-values.yaml --wait --timeout 12m
+          kubectl apply -f observabilidade/receptor-alertas.yaml
+          kubectl -n monitoring rollout status deployment/receptor-alertas --timeout=120s
+          helm -n monitoring list
+
+      - name: Implantar a loja instrumentada (chart com ServiceMonitor, regras e painel)
+        run: |
+          TAG="${{ steps.img.outputs.tag }}"
+          helm upgrade --install ufla-shop charts/ufla-shop -n production --create-namespace \
+            -f charts/ufla-shop/values-production.yaml \
+            --set imagem.repositorio=ufla-shop --set imagem.tag="$TAG" \
+            --set imagem.pullPolicy=Never --set app.versao="$TAG" \
+            --wait --timeout 6m
+          kubectl -n production get deploy,statefulset,servicemonitor,prometheusrule,configmap,ingress
+
+      - name: loja.local e hey
+        run: |
+          echo "127.0.0.1 loja.local" | sudo tee -a /etc/hosts
+          go install github.com/rakyll/hey@latest
+          sudo install -m 0755 "$(go env GOPATH)/bin/hey" /usr/local/bin/hey
+
+      - name: Executar o roteiro (painel, alerta e incidente simulado)
+        run: bash scripts/atividade-12.sh
+
+      - name: Diagnostico em caso de falha
+        if: failure()
+        run: |
+          kubectl -n production get all,servicemonitor,prometheusrule -o wide || true
+          kubectl -n production describe pods | tail -n 60 || true
+          kubectl -n monitoring get pods || true
+          kubectl -n monitoring logs deploy/receptor-alertas --tail=40 || true
+
+      - name: Publicar os prints no repositorio
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin atividade-12
+          git checkout -q -B atividade-12 origin/atividade-12
+          git add docs/img/atividade-12/*.png
+          git commit -m "docs: prints do painel e do alerta da atividade 12 (run ${{ github.run_id }}) [skip ci]"
+          git push -q origin HEAD:atividade-12
+
+      - name: Publicar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencias-atividade-12-${{ github.sha }}
+          path: |
+            evidencias/
+            docs/img/atividade-12/
+          retention-days: 30

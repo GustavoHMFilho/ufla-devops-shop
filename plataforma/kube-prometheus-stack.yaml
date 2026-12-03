@@ -1,0 +1,88 @@
+# Valores do kube-prometheus-stack da plataforma (release "kps" em monitoring).
+# A senha do Grafana vem do Secret grafana-admin, gerado pelo plataforma.sh.
+
+prometheus:
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts: [prometheus.localhost]
+    paths: [/]
+    pathType: Prefix
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 2d
+    # enxerga ServiceMonitor/PrometheusRule de qualquer namespace
+    # (os da loja vem do chart charts/ufla-shop, implantado pelo Argo CD)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 100m, memory: 400Mi}
+      limits: {memory: 1500Mi}
+
+alertmanager:
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts: [alertmanager.localhost]
+    paths: [/]
+    pathType: Prefix
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  config:
+    global:
+      resolve_timeout: 2m
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 4h
+      routes:
+        # tudo que e da loja vai para o plantao da loja
+        - receiver: plantao-loja
+          matchers: ['servico="ufla-shop"']
+    inhibit_rules:
+      # se o orcamento ja esta queimando rapido, o aviso de 5xx e redundante
+      - source_matchers: ['severity="critical"', 'servico="ufla-shop"']
+        target_matchers: ['severity="warning"', 'servico="ufla-shop"']
+        equal: [namespace]
+    receivers:
+      - name: "null"
+      - name: plantao-loja
+        webhook_configs:
+          - url: http://receptor-alertas.monitoring.svc:8080/
+            send_resolved: true
+
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts: [grafana.localhost]
+    path: /
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+
+# componentes do control-plane que o kind nao expoe: so gerariam alerta falso
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false

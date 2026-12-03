@@ -1,0 +1,70 @@
+# Valores BASE. Cada ambiente sobrescreve so o que muda:
+#   values-staging.yaml     -> Application ufla-shop-staging
+#   values-production.yaml  -> Application ufla-shop-production
+ambiente: base
+
+# usado so quando o HPA esta desligado
+replicas: 1
+
+imagem:
+  repositorio: ghcr.io/gustavohmfilho/ufla-devops-shop
+  # Tag derivada do CONTEUDO do codigo (bash plataforma.sh versao). O CI recusa
+  # o PR se o codigo da imagem mudou e esta tag nao foi atualizada.
+  tag: src-202fc4755431
+  pullPolicy: IfNotPresent
+
+app:
+  versao: ""          # vazio = usa a tag da imagem como APP_VERSION
+  cacheTtl: 30
+
+recursos:
+  api:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+postgres:
+  imagem: postgres:16-alpine
+  banco: loja
+  usuario: postgres
+  armazenamento: 1Gi
+  recursos:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+ingress:
+  habilitado: true
+  classe: nginx
+  host: loja.localhost
+
+hpa:
+  habilitado: false
+  min: 2
+  max: 4
+  cpuAlvo: 50
+
+# Senha do PostgreSQL. Nunca em texto aberto no Git.
+#   existente: o Secret "nome" ja existe no namespace (o plataforma.sh gera
+#              uma senha aleatoria por instalacao)
+#   selado:    o chart cria um SealedSecret com encryptedData (cluster
+#              persistente com o controller do Sealed Secrets; ver docs/seguranca.md)
+segredo:
+  modo: existente
+  nome: ufla-shop-secret
+  encryptedData: {}
+
+# Observabilidade. Os objetos do Prometheus Operator so sao gerados quando o
+# cluster tem as CRDs (kube-prometheus-stack instalado).
+observabilidade:
+  habilitada: true
+  intervalo: 15s
+  runbookUrl: https://github.com/GustavoHMFilho/ufla-devops-shop/blob/main/docs/runbook-erros-5xx.md
+  # SLO declarado em docs/slo.md
+  slo:
+    disponibilidade: 0.995      # 99,5% das requisicoes sem 5xx, em 30 dias
+    latenciaLimite: "0.25"      # bucket do histograma (segundos)
+    latenciaObjetivo: 0.95      # 95% das requisicoes abaixo de 250 ms, em 30 dias
+  # sintoma rapido (aviso): pega o problema antes da janela de 1 h do SLO
+  alerta5xx:
+    limiar: 0.05
+    para: 1m
+    trafegoMinimo: 0.5

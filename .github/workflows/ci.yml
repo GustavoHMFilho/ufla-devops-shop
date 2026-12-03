@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    # o nome e o check obrigatorio da protecao da main
+    name: lint e testes (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: ruff
+        run: ruff check app tests
+      - name: pytest com cobertura
+        run: pytest --cov=app --cov-report=term --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
+        with:
+          name: cobertura
+          path: coverage.xml
+          retention-days: 14
+
+  infraestrutura:
+    name: chart, regras, manifests, terraform e scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: A tag da imagem nos values corresponde ao codigo
+        run: bash plataforma.sh versao --verificar
+
+      - name: shellcheck
+        run: shellcheck -S warning plataforma.sh scripts/atividade-13.sh
+
+      - name: hadolint (Dockerfile)
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile
+
+      - name: helm lint e template (staging e production)
+        run: |
+          mkdir -p renderizado
+          for amb in staging production; do
+            helm lint charts/ufla-shop -f charts/ufla-shop/values-$amb.yaml
+            # simula um cluster com o Prometheus Operator para renderizar tudo
+            helm template ufla-shop charts/ufla-shop -n $amb -f charts/ufla-shop/values-$amb.yaml \
+              --api-versions monitoring.coreos.com/v1/ServiceMonitor \
+              --api-versions monitoring.coreos.com/v1/PrometheusRule > renderizado/$amb.yaml
+            echo "$amb: $(grep -c '^kind:' renderizado/$amb.yaml) objetos"
+          done
+
+      - name: kubeconform (manifests contra o schema do Kubernetes 1.37)
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar -xz kubeconform
+          ./kubeconform -strict -summary -kubernetes-version 1.37.0 -ignore-missing-schemas \
+            renderizado/*.yaml plataforma/argocd-ingress.yaml plataforma/receptor-alertas.yaml
+
+      - name: promtool check rules (PromQL das regras de SLO e alertas)
+        run: |
+          yq 'select(.kind == "PrometheusRule") | .spec' renderizado/production.yaml > regras.yaml
+          grep -c "alert:" regras.yaml
+          docker run --rm -v "$PWD:/w" --entrypoint promtool prom/prometheus:v3.5.0 check rules /w/regras.yaml
+
+      - name: paineis do Grafana sao JSON valido
+        run: for f in charts/ufla-shop/dashboards/*.json; do jq -e '.uid and .panels' "$f" > /dev/null && echo "ok $f"; done
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: terraform fmt e validate (ambiente de desenvolvimento em Docker)
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false > /dev/null
+          terraform validate
+
+  seguranca:
+    name: imagem (build, Trivy, SBOM) e segredos
+    needs: testes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TRIVY: aquasec/trivy:0.77.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Segredos no repositorio (Trivy secret scan)
+        run: |
+          docker run --rm -v "$PWD:/src" "$TRIVY" fs --scanners secret --exit-code 1 \
+            --skip-dirs /src/.git /src
+
+      - name: Construir a imagem com a tag derivada do codigo
+        id: img
+        run: |
+          IMG="ghcr.io/gustavohmfilho/ufla-devops-shop:$(bash plataforma.sh versao)"
+          docker build -t "$IMG" .
+          echo "imagem=$IMG" >> "$GITHUB_OUTPUT"
+
+      - name: Vulnerabilidades CRITICAL com correcao disponivel barram o merge
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image \
+            --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress "${{ steps.img.outputs.imagem }}"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image \
+            --severity HIGH,CRITICAL --exit-code 0 --no-progress --format table "${{ steps.img.outputs.imagem }}" | tail -n 30
+
+      - name: SBOM (CycloneDX)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY" image \
+            --format cyclonedx --output /out/sbom.cdx.json --no-progress "${{ steps.img.outputs.imagem }}"
+          jq '.components | length' sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          retention-days: 30
+
+      - name: Publicar no GHCR (so na main; tag imutavel, nunca sobrescreve)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if docker manifest inspect "${{ steps.img.outputs.imagem }}" > /dev/null 2>&1; then
+            echo "ja publicada: ${{ steps.img.outputs.imagem }}"
+          else
+            docker push "${{ steps.img.outputs.imagem }}"
+          fi

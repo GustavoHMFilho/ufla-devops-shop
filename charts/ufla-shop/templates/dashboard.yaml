@@ -1,0 +1,17 @@
+{{- if .Values.observabilidade.habilitada }}
+# O sidecar do Grafana (kube-prometheus-stack) importa todo ConfigMap com o
+# rotulo grafana_dashboard=1: os paineis sao versionados junto com a aplicacao.
+{{- range $arquivo := list "golden-signals.json" "slo.json" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ufla-shop-painel-{{ trimSuffix ".json" $arquivo }}
+  labels:
+    {{- include "ufla.labels" $ | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  {{ $arquivo }}: |-
+{{ $.Files.Get (printf "dashboards/%s" $arquivo) | indent 4 }}
+{{- end }}
+{{- end }}

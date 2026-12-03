@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ufla-shop
+description: Loja ufla-devops-shop (API + PostgreSQL) empacotada para implantacao via GitOps (ArgoCD)
+type: application
+version: 0.1.0
+appVersion: "sha-284ed72"

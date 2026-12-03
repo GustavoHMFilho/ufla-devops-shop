@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: selector-mismatch
+  namespace: ufla-shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nome-errado
+  template:
+    metadata:
+      labels:
+        app: ufla-shop
+    spec:
+      containers:
+        - name: api
+          image: ufla-shop:sha-atividade-09-v1
+          imagePullPolicy: Never

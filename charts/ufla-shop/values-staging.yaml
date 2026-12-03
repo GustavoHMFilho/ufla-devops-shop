@@ -1,0 +1,19 @@
+ambiente: staging
+replicas: 1
+
+recursos:
+  api:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 250m, memory: 192Mi}
+
+postgres:
+  armazenamento: 512Mi
+  recursos:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 250m, memory: 256Mi}
+
+ingress:
+  host: staging.localhost
+
+hpa:
+  habilitado: false

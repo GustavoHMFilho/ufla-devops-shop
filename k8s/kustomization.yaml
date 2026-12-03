@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+# O Secret NAO esta aqui de proposito: a senha nao vai para o Git.
+# Ele e criado no cluster antes do apply -- ver k8s/secret.example.yaml.

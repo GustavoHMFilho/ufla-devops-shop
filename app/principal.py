@@ -4,6 +4,7 @@ Rotas de operacao (usadas por Docker, Kubernetes e Prometheus):
     GET /health   vivo?  --- nao toca em dependencia nenhuma (liveness)
     GET /ready    pronto? --- confere banco e cache; 503 se algum falhar (readiness)
     GET /api/info versao, modo do banco/cache e nome da instancia que respondeu
+    GET /metrics  metricas RED no formato do Prometheus (ver app/metricas.py)
 
 Rotas de negocio:
     GET  /api/produtos               lista (com cache)
@@ -37,6 +38,7 @@ from pydantic import BaseModel, Field
 from app import config
 from app.banco import Banco, BancoIndisponivel, EstoqueInsuficiente
 from app.cache import Cache, CacheIndisponivel
+from app.metricas import instrumentar
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("loja")
@@ -70,6 +72,7 @@ api = FastAPI(
     description="Loja didática da disciplina DevOps na Prática (DCC/UFLA).",
     lifespan=ciclo_de_vida,
 )
+instrumentar(api)
 
 
 # ------------------------------------------------------------------ modelos

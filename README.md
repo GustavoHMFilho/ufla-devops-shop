@@ -1,166 +1,184 @@
-# ufla-devops-shop
+# ufla-devops-shop — plataforma completa
 
-Repositório da turma de **DevOps na Prática** — DCC / UFLA.
+[![CI](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/ci.yml)
+[![Reprodutibilidade](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/reprodutibilidade.yml/badge.svg?branch=main)](https://github.com/GustavoHMFilho/ufla-devops-shop/actions/workflows/reprodutibilidade.yml)
 
-Prof. Dr. Rafael Serapilha Durelli · [rafael.durelli@ufla.br](mailto:rafael.durelli@ufla.br)
+Projeto final de **DevOps na Prática** (DCC/UFLA) — Gustavo Henrique Moraes Filho.
 
-Este repositório é o **projeto fio condutor** da disciplina. Você faz um *fork*
-dele na Atividade 0 e trabalha no seu fork durante as 15 semanas: a mesma
-aplicação vai sendo containerizada, testada, empacotada, implantada, monitorada
-e provisionada, semana após semana.
+Uma loja (API FastAPI + PostgreSQL + front estático) entregue por uma plataforma
+completa, que sobe inteira com **um comando** num cluster Kubernetes local:
 
----
-
-## Comece por aqui
-
-1. Instale as ferramentas: **[docs/instalacao.md](docs/instalacao.md)**
-   (Ubuntu/Debian, Fedora, macOS e Windows com WSL2).
-2. Faça o *fork* deste repositório (botão **Fork**, canto superior direito).
-3. Clone o **seu** fork e verifique a máquina:
-
-   ```bash
-   git clone git@github.com:<seu-usuario>/ufla-devops-shop.git
-   cd ufla-devops-shop
-   ./scripts/check-ambiente.sh
-   ```
-
-4. Siga o enunciado da **Atividade 0**, publicado no campus virtual.
+- **GitOps:** o Argo CD implanta *staging* e *production* a partir deste repositório, com `prune` e `selfHeal`;
+- **pipeline:** cada PR passa por testes, lint, validação do chart e das regras, scan de vulnerabilidades e segredos, SBOM e um teste deste README numa máquina limpa;
+- **observabilidade:** métricas RED, painéis de golden signals e de **SLO declarado** (99,5%), com alertas por taxa de queima do orçamento entregues a um plantão;
+- **segurança:** nenhum segredo no Git, senhas geradas por instalação, containers não-root com sistema de arquivos somente leitura, NetworkPolicy no banco e Pod Security Admission.
 
 ---
 
-## Estrutura
+## Subir numa máquina limpa
+
+**Pré-requisitos:**
+- Linux, WSL2 ou macOS;
+- **Docker 24+ rodando**, com pelo menos **6 GiB de RAM** disponíveis para ele (8 GB na máquina);
+- `git` e `curl`;
+- porta **8080** livre em `127.0.0.1`.
+
+Não precisa instalar kind, kubectl nem helm. O script baixa as versões travadas em [`plataforma/versoes.env`](plataforma/versoes.env), confere o SHA-256 de cada binário e guarda tudo em `.ferramentas/`. O seu `~/.kube/config` não é tocado.
+
+<!-- passo-a-passo:inicio -->
+```bash
+git clone https://github.com/GustavoHMFilho/ufla-devops-shop.git
+cd ufla-devops-shop
+bash plataforma.sh subir
+bash plataforma.sh verificar
+```
+<!-- passo-a-passo:fim -->
+
+O `subir` leva de 8 a 12 minutos na primeira vez (download de imagens) e termina mostrando endereços e senhas. O `verificar` confere **22 pontos**:
+- o cluster e o Argo CD;
+- a loja de ponta a ponta, com escrita no banco;
+- a coleta de métricas, as regras de SLO e os painéis;
+- o roteamento de alertas;
+- os controles de segurança.
+
+Ele termina com `22 de 22 verificacoes passaram`.
+
+> Esse bloco é executado **literalmente** pelo workflow [Reprodutibilidade](.github/workflows/reprodutibilidade.yml) num runner limpo do GitHub, em todo PR e toda semana. Se o README quebrar, o CI fica vermelho antes de alguém tentar.
+
+### Depois de subir
+
+| O quê | Endereço | Acesso |
+|---|---|---|
+| Loja (production) | http://loja.localhost:8080 | — |
+| Loja (staging) | http://staging.localhost:8080 | — |
+| Grafana | http://grafana.localhost:8080 | `admin` / senha em `bash plataforma.sh urls` |
+| Prometheus | http://prometheus.localhost:8080 | — |
+| Alertmanager | http://alertmanager.localhost:8080 | — |
+| Argo CD | http://argocd.localhost:8080 | `admin` / senha em `bash plataforma.sh urls` |
+
+Os nomes `*.localhost` apontam para `127.0.0.1` nos navegadores, então não é preciso editar `/etc/hosts`. Do WSL, abra os endereços no navegador do Windows.
+
+No Grafana, abra os painéis **ufla-shop — Golden signals** e **ufla-shop — SLO**.
+
+```bash
+bash plataforma.sh urls                         # enderecos e senhas de novo
+bash plataforma.sh kubectl get pods -A          # kubectl ja apontado para o cluster
+bash plataforma.sh incidente                    # simula erros 5xx: o alerta dispara e chega ao plantao
+bash plataforma.sh destruir                     # apaga o cluster (--tudo apaga tambem .ferramentas/)
+```
+
+O `subir` é idempotente: rodar de novo reaproveita o que já existe. Se a porta 8080 estiver ocupada, use `PORTA_HTTP=9090 bash plataforma.sh subir` (e troque a porta nos endereços).
+
+---
+
+## Arquitetura
 
 ```
-ufla-devops-shop/
-├── app/                       # a API (FastAPI): uvicorn app:api
-├── static/                    # o front estático, servido pela API em /
-├── tests/                     # pytest — roda sem banco nem cache
-├── requirements.txt           # dependências de execução (vão para a imagem)
-├── requirements-dev.txt       # + testes, cobertura e lint (CI e desenvolvimento)
-├── pyproject.toml             # configuração de ruff, pytest e cobertura
-├── docs/
-│   ├── instalacao.md          # roteiro de instalação por sistema operacional
-│   └── aplicacao.md           # como a aplicação funciona, rotas e variáveis
-├── scripts/
-│   ├── check-ambiente.sh      # verificador de ambiente (Atividade 0)
-│   └── baixar-dados.sh        # traz o access.log da Atividade 2
-├── alunos/                    # apresentação de cada aluno (Atividade 0)
-├── analises/                  # análises da Atividade 1 e (em logs/) da Atividade 2
-└── .github/
-    ├── pull_request_template.md
-    └── workflows/             # verificação automática de cada atividade
+ 127.0.0.1:8080 ──► ingress-nginx ─┬─ loja.localhost ──────────► production: API (HPA 2–4) ─► PostgreSQL (StatefulSet + PVC)
+  (kind, 1 nó)                     ├─ staging.localhost ───────► staging:    API (1)       ─► PostgreSQL
+                                   ├─ grafana / prometheus / alertmanager.localhost ─► monitoring (kube-prometheus-stack)
+                                   └─ argocd.localhost ────────► argocd
+
+ GitHub (este repo) ──► Argo CD ──► charts/ufla-shop + values-<ambiente>.yaml ──► staging e production
+ Prometheus ──► ServiceMonitor da API ──► regras de SLO ──► Alertmanager ──► plantao-loja (webhook)
 ```
 
-## A aplicação
+| Componente | Versão | Papel |
+|---|---|---|
+| kind | v0.33.0 (Kubernetes 1.37) | cluster local de um nó |
+| ingress-nginx | v1.15.1 | entrada HTTP por nome de host |
+| Argo CD | v3.6.4 | GitOps: o cluster segue o Git |
+| kube-prometheus-stack | 94.4.1 | Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter |
+| metrics-server | v0.9.1 | CPU dos pods para o HPA |
+| `charts/ufla-shop` | este repo | API, PostgreSQL, Ingress, HPA, NetworkPolicy, ServiceMonitor, regras de SLO e painéis |
 
-`ufla-devops-shop` é uma loja mínima: API em Python (FastAPI), PostgreSQL,
-Redis e um front estático. Ela é o **fio condutor** das 15 semanas — cada
-atividade acrescenta uma camada sobre a mesma base, e nenhuma começa do zero.
+---
+
+## Como uma mudança chega à produção
+
+```
+PR ──► CI (obrigatório para o merge na main)            merge na main ──► imagem publicada no GHCR
+        ├─ lint e testes (Python 3.11 e 3.12)                         (tag src-<hash do código>)
+        ├─ chart, regras, manifests, terraform, scripts                      │
+        ├─ imagem: Trivy (CRITICAL barra), SBOM, segredos          Argo CD vê a nova revisão
+        └─ README seguido literalmente numa máquina limpa          e sincroniza staging e production
+```
+
+- **Tag imutável derivada do código.** `bash plataforma.sh versao` calcula `src-<12 hex>` a partir de `app/`, `static/`, `Dockerfile` e `requirements.txt`. Se o código da imagem mudar e `charts/ufla-shop/values.yaml` não for atualizado (`bash plataforma.sh versao --escrever`), o CI recusa o PR. O commit que muda o código já diz qual imagem vai para o cluster, e nenhuma tag é sobrescrita.
+- **A `main` é protegida:** só entra por PR, com os checks verdes.
+- **Rollback é `git revert`.** Alteração manual no cluster (`kubectl edit`, `scale`) é desfeita pelo `selfHeal` em segundos. A prova está em [docs/checkpoint-02.md](docs/checkpoint-02.md).
+
+Detalhes em **[docs/pipeline.md](docs/pipeline.md)**.
+
+## Observabilidade e SLO
+
+- **SLO de disponibilidade:** **99,5%** das requisições de usuário sem 5xx, em 30 dias.
+- **SLO de latência:** **95%** abaixo de 250 ms, em 30 dias.
+- Os alertas seguem o modelo de **taxa de queima em múltiplas janelas** (14,4x em 1 h + 5 min, 6x em 6 h + 30 min, 1x em 3 d + 6 h). Há também um alerta de sintoma rápido (5xx acima de 5% por 1 min) e um de API fora do ar.
+- Tudo é versionado no chart: ServiceMonitor, PrometheusRule e dois painéis do Grafana.
+
+Detalhes em **[docs/slo.md](docs/slo.md)**, **[docs/runbook-erros-5xx.md](docs/runbook-erros-5xx.md)** e no postmortem **[docs/postmortem-2026-12-03-erros-5xx.md](docs/postmortem-2026-12-03-erros-5xx.md)**.
+
+## Segurança
+
+| Controle | Onde |
+|---|---|
+| Nenhum segredo no Git; senha do banco e do Grafana geradas por instalação | `plataforma.sh` (`namespaces_e_segredos`) |
+| Scan de segredos e de vulnerabilidades (Trivy) no CI; SBOM CycloneDX | `.github/workflows/ci.yml` |
+| API como usuário 10001, `readOnlyRootFilesystem`, sem capabilities, seccomp `RuntimeDefault`, sem token da ServiceAccount | `charts/ufla-shop/templates/deployment.yaml` |
+| PostgreSQL só aceita conexões da API (NetworkPolicy) | `charts/ufla-shop/templates/networkpolicy.yaml` |
+| Pod Security Admission: `baseline` obrigatório, `restricted` avisado | namespaces `staging` e `production` |
+| Painéis e APIs expostos só em `127.0.0.1` | `plataforma/kind.yaml` |
+| Binários baixados com SHA-256 conferido; versões travadas | `plataforma.sh` (`ferramentas`), `plataforma/versoes.env` |
+
+Detalhes e limitações conhecidas em **[docs/seguranca.md](docs/seguranca.md)**.
+
+---
+
+## Desenvolver a aplicação
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-uvicorn app:api --reload        # http://localhost:8000  (API + front + /docs)
-pytest --cov=app                # os testes não precisam de banco nem de cache
+uvicorn app:api --reload        # http://localhost:8000  (API + front + /docs + /metrics)
+pytest --cov=app                # os testes nao precisam de banco nem de cache
 ```
 
-Sem variáveis de ambiente ela sobe **sozinha** (SQLite + cache em memória).
-Com `DATABASE_URL` e `REDIS_URL` ela usa PostgreSQL e Redis. Rotas, variáveis,
-modos e os tamanhos reais de imagem estão em
-**[docs/aplicacao.md](docs/aplicacao.md)** — leia antes da Atividade 4.
+Rotas e variáveis estão em [docs/aplicacao.md](docs/aplicacao.md). Para uma stack só com Docker (PostgreSQL, Redis, 2 réplicas da API e nginx), há o ambiente Terraform em [`infra/terraform/`](infra/terraform) ([docs/atividade-13.md](docs/atividade-13.md)).
 
-### Seu fork está desatualizado?
+Depois de mudar `app/`, `static/`, `Dockerfile` ou `requirements.txt`, rode `bash plataforma.sh versao --escrever` antes do commit.
 
-Quem fez o *fork* antes de a aplicação entrar aqui precisa **trazê-la**:
-`git pull` puxa do seu fork, não deste repositório.
+## Mapa do repositório
 
-```bash
-git remote add upstream https://github.com/rdurelli/ufla-devops-shop.git   # uma vez só
-git fetch upstream && git switch main && git merge upstream/main && git push origin main
-```
+| Caminho | Conteúdo |
+|---|---|
+| `plataforma.sh`, `plataforma/` | sobe, verifica e destrói a plataforma; versões travadas; valores do kube-prometheus-stack |
+| `charts/ufla-shop/` | chart da aplicação (dois ambientes), regras de SLO e painéis |
+| `gitops/applications/` | as Applications do Argo CD (staging e production) |
+| `app/`, `static/`, `tests/`, `Dockerfile` | a aplicação, os testes e a imagem |
+| `.github/workflows/ci.yml`, `reprodutibilidade.yml` | pipeline do projeto final |
+| `infra/terraform/` | ambiente de desenvolvimento em Docker com Terraform |
+| `docs/` | SLO, pipeline, segurança, runbook, postmortem e o relatório de cada atividade |
+| `k8s/`, `observabilidade/`, `gitops/sealed-secrets/`, `scripts/atividade-*.sh`, `.github/workflows/atividade-*.yml`, `checkpoint-*.yml` | histórico das atividades (cada um roda só na própria branch) |
 
-Ou **Sync fork → Update branch** na página do seu fork. Faça isso no início de
-**toda** atividade.
+## Problemas comuns
 
-## `scripts/check-ambiente.sh`
+| Sintoma | Causa e solução |
+|---|---|
+| `o Docker esta instalado mas nao responde` | Inicie o Docker (`sudo service docker start` no WSL) e confira se seu usuário está no grupo `docker`. |
+| `address already in use` na porta 8080 | `bash plataforma.sh destruir` e depois `PORTA_HTTP=9090 bash plataforma.sh subir`. |
+| Pods `Pending` ou `OOMKilled`; o `subir` passa de 15 min | Falta memória para o Docker. No WSL, crie `%UserProfile%\.wslconfig` com `[wsl2]` e `memory=8GB`, rode `wsl --shutdown` e tente de novo. |
+| `nao ficou Synced/Healthy` | O Argo CD lê o **GitHub**, não a sua pasta: mudanças locais só valem depois do push. Veja o detalhe com `bash plataforma.sh kubectl -n argocd get applications`. |
+| Navegador não abre `*.localhost` | Use `curl -H 'Host: loja.localhost' http://127.0.0.1:8080/api/info` ou adicione as entradas no `hosts`. |
 
-Verifica ferramentas, versões mínimas, o daemon do Docker, a configuração do Git
-e os recursos da máquina. Quando algo falta, imprime o comando de instalação
-para o sistema detectado.
+## Histórico das atividades
 
-```bash
-./scripts/check-ambiente.sh                      # relatório colorido
-./scripts/check-ambiente.sh | tee ambiente.txt   # salva para anexar ao PR
-```
-
-Sai com código `0` se o ambiente estiver pronto e `1` se faltar algo
-obrigatório. Versões mínimas: `git` 2.30, `docker` 24.0, `kubectl` 1.28,
-`kind` 0.20, `helm` 3.12, `terraform` 1.5, Docker Compose v2.
-
-O script também é material didático: na Semana 4 (shell script) abrimos este
-arquivo em aula e discutimos as construções usadas nele.
-
----
-
-## Como entregar
-
-Toda atividade tem **duas etapas obrigatórias**. Faltando qualquer uma delas, a
-atividade é considerada não entregue.
-
-1. **Pull Request neste repositório**, com o trabalho feito na *branch*
-   `atividade-NN` do seu fork.
-2. **Link do Pull Request postado no campus virtual**, na tarefa correspondente.
-   O horário desta postagem é o registro oficial da entrega.
-
-O fluxo é sempre o mesmo:
-
-```bash
-git switch -c atividade-00                       # branch da atividade
-git add alunos/<seu-usuario>.md ambiente.txt     # seus arquivos
-git commit -m "feat: apresentacao e ambiente de <seu-usuario>"
-git push -u origin atividade-00
-```
-
-Depois abra o Pull Request pelo GitHub, com o título no padrão
-`Atividade 0 -- Seu Nome`.
-
-### Verificação automática
-
-Assim que o PR é aberto, o GitHub Actions roda sozinho e comenta o resultado em
-cerca de um minuto. Se aparecer ✗ vermelho, leia o comentário, corrija, faça um
-novo commit e dê `push` na mesma branch — o PR se atualiza sozinho. Você pode
-repetir isso quantas vezes quiser antes do prazo.
-
-A verificação automática **não é a nota**. Ela cobre o que a máquina consegue
-julgar; a avaliação do professor complementa nos aspectos que ela não julga —
-clareza, justificativa das decisões e qualidade da documentação.
-
-### Atrasos e descarte
-
-Atraso: desconto de 1,0 ponto por dia corrido, contado pelo horário da postagem
-no campus virtual. Descarte: a menor nota entre as atividades do semestre é
-descartada no cálculo final, sem necessidade de justificativa.
-
----
-
-## Onde pedir ajuda
-
-No **fórum da atividade**, no campus virtual. Pergunta pública gera resposta que
-serve para a turma toda — e quase sempre alguém já passou pelo mesmo problema.
-
-Ao relatar um erro, inclua:
-
-1. o que você estava tentando fazer;
-2. o comando exato que executou;
-3. a mensagem de erro **completa**, copiada como texto (não como foto da tela);
-4. o que você já tentou.
-
-Esta é a mesma estrutura de um bom *issue* e de um bom *postmortem*.
-
----
-
-## Uso de IA generativa
-
-Permitido e incentivado. Em contrapartida, você deve ser capaz de explicar
-qualquer linha entregue: a arguição final pergunta o *porquê* das decisões, não
-a sintaxe.
+| Semana | Entrega | Relatório |
+|---|---|---|
+| 9 | Kubernetes com kind | [docs/atividade-09.md](docs/atividade-09.md) |
+| 10 | Produção de verdade (StatefulSet, Ingress, probes, HPA) | [docs/atividade-10.md](docs/atividade-10.md) |
+| Checkpoint 1 | CI/CD, staging e rollback | [docs/checkpoint-01.md](docs/checkpoint-01.md) |
+| Checkpoint 2 | GitOps com Argo CD, self-heal e `git revert` | [docs/checkpoint-02.md](docs/checkpoint-02.md) |
+| 12 | Métricas RED, painel, alerta e postmortem | [docs/atividade-12.md](docs/atividade-12.md) |
+| 13 | Terraform com o provider Docker | [docs/atividade-13.md](docs/atividade-13.md) |
+| Final | Esta plataforma | [docs/projeto-final.md](docs/projeto-final.md) |

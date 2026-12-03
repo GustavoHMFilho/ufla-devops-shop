@@ -1,0 +1,10 @@
+ambiente: production
+
+ingress:
+  host: loja.localhost
+
+hpa:
+  habilitado: true
+  min: 2
+  max: 4
+  cpuAlvo: 50

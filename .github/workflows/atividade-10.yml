@@ -1,0 +1,74 @@
+name: Atividade 10 - Producao de verdade
+
+on:
+  push:
+    branches: [atividade-10]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: ConfigMap, StatefulSet, Ingress, probes e HPA
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construir a imagem com tag imutavel
+        run: docker build -t ufla-shop:sha-atividade-10 .
+
+      - name: Criar kind (1 control-plane com portas 80/443 + 2 workers)
+        uses: helm/kind-action@v1.12.0
+        with:
+          config: k8s/kind-config.yaml
+          cluster_name: atividade-10
+
+      - name: Carregar a imagem nos nos
+        run: kind load docker-image ufla-shop:sha-atividade-10 --name atividade-10
+
+      - name: Ingress NGINX (provider kind)
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+          # o manifesto atual nao fixa mais o no: sem isto o controller pode cair
+          # num worker, onde a porta 80 do host nao chega (curl: exit 56)
+          kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type=merge \
+            -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true","kubernetes.io/os":"linux"}}}}}'
+          kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s
+          kubectl -n ingress-nginx get pods -o wide
+
+      - name: metrics-server (necessario para o HPA)
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          # o kubelet do kind usa certificado autoassinado
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
+      - name: loja.local no /etc/hosts e o hey
+        run: |
+          echo "127.0.0.1 loja.local" | sudo tee -a /etc/hosts
+          # o binario antigo no S3 saiu do ar; compila a partir do codigo (Go ja vem no runner)
+          go install github.com/rakyll/hey@latest
+          sudo install -m 0755 "$(go env GOPATH)/bin/hey" /usr/local/bin/hey
+          hey 2>&1 | head -n 2 || true
+
+      - name: Executar o roteiro e capturar evidencias
+        run: bash scripts/atividade-10.sh
+
+      - name: Diagnostico em caso de falha
+        if: failure()
+        run: |
+          kubectl -n ufla-shop get all,pvc,ingress,hpa -o wide || true
+          kubectl -n ufla-shop describe pods || true
+          kubectl -n ufla-shop logs -l app=ufla-shop --tail=50 || true
+          kubectl -n ufla-shop logs statefulset/postgres --tail=50 || true
+
+      - name: Publicar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencias-atividade-10-${{ github.sha }}
+          path: evidencias/atividade-10.log
+          retention-days: 30

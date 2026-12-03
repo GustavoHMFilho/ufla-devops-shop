@@ -1,0 +1,70 @@
+name: Reprodutibilidade (README em maquina limpa)
+
+# Faz o que a arguicao faz: clona o repositorio numa maquina limpa e executa,
+# literalmente, os comandos do bloco "passo a passo" do README. Depois simula
+# um incidente (o alerta tem que disparar) e destroi tudo.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1"   # toda segunda: pega quebra de dependencia externa
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reprodutibilidade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  readme:
+    name: README seguido literalmente
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REVISAO_TESTADA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: original
+
+      - name: Extrair os comandos do README
+        run: |
+          sed -n '/<!-- passo-a-passo:inicio -->/,/<!-- passo-a-passo:fim -->/p' original/README.md \
+            | sed -n '/^```bash$/,/^```$/p' | grep -vE '^```|^[[:space:]]*#|^[[:space:]]*$' > comandos.txt
+          echo "Comandos que serao executados, na ordem:"
+          cat -n comandos.txt
+          test -s comandos.txt
+
+      - name: Executar o README numa pasta vazia
+        run: |
+          mkdir -p "$RUNNER_TEMP/limpo" && cd "$RUNNER_TEMP/limpo"
+          while IFS= read -r cmd; do
+            echo "::group::\$ $cmd"
+            eval "$cmd"
+            # o README clona a main; aqui testamos a revisao deste PR/commit
+            if [[ "$cmd" == cd\ * ]]; then git checkout -q "$REVISAO_TESTADA" && echo "(revisao $REVISAO_TESTADA)"; fi
+            echo "::endgroup::"
+          done < "$GITHUB_WORKSPACE/comandos.txt"
+          echo "PASTA_CLONE=$PWD" >> "$GITHUB_ENV"
+
+      - name: Simular um incidente (o alerta tem que disparar e chegar ao plantao)
+        working-directory: ${{ env.PASTA_CLONE }}
+        run: bash plataforma.sh incidente
+
+      - name: Diagnostico em caso de falha
+        if: failure() && env.PASTA_CLONE != ''
+        working-directory: ${{ env.PASTA_CLONE }}
+        run: |
+          bash plataforma.sh kubectl get pods -A -o wide || true
+          bash plataforma.sh kubectl -n argocd get applications -o yaml | sed -n '/^  status:/,$p' | head -n 120 || true
+          bash plataforma.sh kubectl get events -A --sort-by=.lastTimestamp | tail -n 40 || true
+
+      - name: Destruir
+        if: always() && env.PASTA_CLONE != ''
+        working-directory: ${{ env.PASTA_CLONE }}
+        run: bash plataforma.sh destruir

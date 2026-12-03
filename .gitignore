@@ -51,3 +51,8 @@ kubeconfig
 # Dados da Atividade 2 -- 87 MB de access.log. NAO versione.
 # Traga o arquivo com ./scripts/baixar-dados.sh
 dados/
+
+# Plataforma local: binarios (kind/kubectl/helm), kubeconfig e cache do helm
+.ferramentas/
+# Logs gerados pelos roteiros de prova
+evidencias/
