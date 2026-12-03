@@ -87,7 +87,7 @@ jobs:
           name: imagem-${{ needs.build.outputs.version }}
       - run: gunzip -c ufla-shop.tar.gz | docker load
       - name: Trivy bloqueia HIGH e CRITICAL corrigiveis
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ufla-shop:${{ needs.build.outputs.version }}
           format: table
@@ -95,7 +95,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
       - name: Gerar SBOM com Syft
-        uses: anchore/sbom-action@v0.20.6
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ufla-shop:${{ needs.build.outputs.version }}
           format: spdx-json
