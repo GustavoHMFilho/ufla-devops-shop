@@ -1,0 +1,128 @@
+name: Atividade 08 - Pipeline seguro
+
+on:
+  push:
+    branches: [atividade-08]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+jobs:
+  gitleaks:
+    name: Gitleaks - historico completo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Bloquear segredos no historico
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 detect --source=/repo --log-opts=--all --redact --exit-code=1
+
+  sonarcloud:
+    name: SonarCloud - quality gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: pytest --cov=app --cov-report=xml
+      - name: Analisar e aguardar quality gate
+        uses: SonarSource/sonarqube-scan-action@v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.organization=gustavohmfilho
+            -Dsonar.projectKey=GustavoHMFilho_ufla-devops-shop
+            -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+
+  build:
+    name: Build imutavel
+    needs: gitleaks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Quality gate local
+        run: |
+          ruff check app tests
+          pytest
+      - id: meta
+        shell: bash
+        run: echo "version=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - run: docker build -t ufla-shop:${{ steps.meta.outputs.version }} .
+      - name: Salvar a imagem construida uma unica vez
+        run: docker save ufla-shop:${{ steps.meta.outputs.version }} | gzip > ufla-shop.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imagem-${{ steps.meta.outputs.version }}
+          path: ufla-shop.tar.gz
+
+  supply-chain:
+    name: Trivy bloqueante e SBOM
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: imagem-${{ needs.build.outputs.version }}
+      - run: gunzip -c ufla-shop.tar.gz | docker load
+      - name: Trivy bloqueia HIGH e CRITICAL corrigiveis
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ufla-shop:${{ needs.build.outputs.version }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Gerar SBOM com Syft
+        uses: anchore/sbom-action@v0.20.6
+        with:
+          image: ufla-shop:${{ needs.build.outputs.version }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ needs.build.outputs.version }}
+          path: sbom.spdx.json
+
+  publish:
+    name: Publicar somente apos os gates
+    needs: [build, supply-chain, sonarcloud]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: imagem-${{ needs.build.outputs.version }}
+      - run: gunzip -c ufla-shop.tar.gz | docker load
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - shell: bash
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ufla-devops-shop:${{ needs.build.outputs.version }}"
+          docker tag ufla-shop:${{ needs.build.outputs.version }} "$IMAGE"
+          docker push "$IMAGE"
