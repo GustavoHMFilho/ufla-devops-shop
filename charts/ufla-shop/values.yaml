@@ -7,13 +7,14 @@ ambiente: base
 replicas: 1
 
 imagem:
-  # o MESMO artefato publicado pelo pipeline do checkpoint 1 (tag imutavel)
   repositorio: ghcr.io/gustavohmfilho/ufla-devops-shop
-  tag: sha-284ed72
+  # Tag derivada do CONTEUDO do codigo (bash plataforma.sh versao). O CI recusa
+  # o PR se o codigo da imagem mudou e esta tag nao foi atualizada.
+  tag: src-202fc4755431
   pullPolicy: IfNotPresent
 
 app:
-  versao: "v1"
+  versao: ""          # vazio = usa a tag da imagem como APP_VERSION
   cacheTtl: 30
 
 recursos:
@@ -33,31 +34,37 @@ postgres:
 ingress:
   habilitado: true
   classe: nginx
-  host: loja.local
+  host: loja.localhost
 
 hpa:
   habilitado: false
   min: 2
-  max: 6
+  max: 4
   cpuAlvo: 50
 
-# Segredo SELADO (Sealed Secrets). So o controller do cluster, com a chave
-# privada, abre isto. Cada ambiente tem o seu: o selo e preso a
-# namespace/nome (escopo strict) e nao abre em outro namespace.
+# Senha do PostgreSQL. Nunca em texto aberto no Git.
+#   existente: o Secret "nome" ja existe no namespace (o plataforma.sh gera
+#              uma senha aleatoria por instalacao)
+#   selado:    o chart cria um SealedSecret com encryptedData (cluster
+#              persistente com o controller do Sealed Secrets; ver docs/seguranca.md)
 segredo:
+  modo: existente
   nome: ufla-shop-secret
   encryptedData: {}
 
-# Observabilidade (Atividade 12). Os objetos do Prometheus Operator so sao
-# gerados se o cluster tiver as CRDs (kube-prometheus-stack instalado).
+# Observabilidade. Os objetos do Prometheus Operator so sao gerados quando o
+# cluster tem as CRDs (kube-prometheus-stack instalado).
 observabilidade:
   habilitada: true
   intervalo: 15s
-  runbookUrl: https://github.com/GustavoHMFilho/ufla-devops-shop/blob/atividade-12/docs/runbook-erros-5xx.md
+  runbookUrl: https://github.com/GustavoHMFilho/ufla-devops-shop/blob/main/docs/runbook-erros-5xx.md
+  # SLO declarado em docs/slo.md
+  slo:
+    disponibilidade: 0.995      # 99,5% das requisicoes sem 5xx, em 30 dias
+    latenciaLimite: "0.25"      # bucket do histograma (segundos)
+    latenciaObjetivo: 0.95      # 95% das requisicoes abaixo de 250 ms, em 30 dias
+  # sintoma rapido (aviso): pega o problema antes da janela de 1 h do SLO
   alerta5xx:
-    limiar: 0.05          # 5% das respostas
+    limiar: 0.05
     para: 1m
-    trafegoMinimo: 0.5    # req/s
-  alertaLatencia:
-    p95Segundos: 0.5
-    para: 5m
+    trafegoMinimo: 0.5
