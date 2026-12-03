@@ -39,8 +39,8 @@ for _ in $(seq 1 60); do
   [[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/ready")" == "200" ]] && break
   sleep 2
 done
-echo "\$ curl -sI $URL/"
-curl -sI "$URL/" | head -n 4
+echo "\$ curl -s -D - -o /dev/null $URL/   (GET; a API nao aceita HEAD)"
+curl -s -D - -o /dev/null "$URL/" | head -n 4
 echo "\$ curl -s $URL/api/info"
 curl -s "$URL/api/info"; echo
 echo "\$ curl -s $URL/ready"
