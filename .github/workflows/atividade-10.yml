@@ -31,8 +31,12 @@ jobs:
       - name: Ingress NGINX (provider kind)
         run: |
           kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
-          kubectl -n ingress-nginx wait --for=condition=Ready pod \
-            -l app.kubernetes.io/component=controller --timeout=180s
+          # o manifesto atual nao fixa mais o no: sem isto o controller pode cair
+          # num worker, onde a porta 80 do host nao chega (curl: exit 56)
+          kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type=merge \
+            -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true","kubernetes.io/os":"linux"}}}}}'
+          kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s
+          kubectl -n ingress-nginx get pods -o wide
 
       - name: metrics-server (necessario para o HPA)
         run: |
