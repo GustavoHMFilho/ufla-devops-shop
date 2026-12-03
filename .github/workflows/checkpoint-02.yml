@@ -1,0 +1,124 @@
+name: Checkpoint 02 - GitOps com ArgoCD
+
+on:
+  push:
+    branches: [checkpoint-02]
+    paths-ignore: ["docs/**"]
+  workflow_dispatch:
+
+# contents: write -> o roteiro faz o commit de promocao e o git revert de rollback
+permissions:
+  contents: write
+
+concurrency:
+  group: checkpoint-02
+  cancel-in-progress: false
+
+jobs:
+  gitops:
+    name: Chart, ArgoCD, Sealed Secrets, self-heal e rollback por git revert
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Conferir a chave do Sealed Secrets
+        env:
+          SEALED_KEY: ${{ secrets.SEALED_SECRETS_KEY }}
+        run: |
+          if [ -z "$SEALED_KEY" ]; then
+            echo "::error::falta o secret SEALED_SECRETS_KEY (chave privada do Sealed Secrets)"
+            exit 1
+          fi
+          # a chave do secret tem que formar par com o certificado publico do repo
+          printf '%s\n' "$SEALED_KEY" > "$RUNNER_TEMP/ss.key"
+          a=$(openssl pkey -in "$RUNNER_TEMP/ss.key" -pubout | sha256sum)
+          b=$(openssl x509 -in gitops/sealed-secrets/pub-cert.pem -noout -pubkey | sha256sum)
+          rm -f "$RUNNER_TEMP/ss.key"
+          [ "$a" = "$b" ] && echo "chave privada confere com gitops/sealed-secrets/pub-cert.pem"
+
+      - name: Validar o chart nos dois ambientes
+        run: |
+          for amb in staging production; do
+            helm lint charts/ufla-shop -f charts/ufla-shop/values-$amb.yaml
+            helm template ufla-shop charts/ufla-shop -n $amb -f charts/ufla-shop/values-$amb.yaml > /tmp/$amb.yaml
+            echo "$amb: $(grep -c '^kind:' /tmp/$amb.yaml) objetos -> $(grep '^kind:' /tmp/$amb.yaml | sort | uniq -c | tr -s ' ' | tr '\n' ',')"
+          done
+
+      - name: Criar kind (control-plane com portas 80/443 + 2 workers)
+        uses: helm/kind-action@v1.12.0
+        with:
+          config: gitops/kind-config.yaml
+          cluster_name: checkpoint-02
+
+      - name: Pre-carregar a imagem do GHCR (a mesma tag que esta nos values)
+        run: |
+          IMG="$(yq '.imagem.repositorio' charts/ufla-shop/values.yaml):$(yq '.imagem.tag' charts/ufla-shop/values.yaml)"
+          echo "imagem: $IMG"
+          docker pull "$IMG"
+          kind load docker-image "$IMG" --name checkpoint-02
+
+      - name: Ingress NGINX
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+          kubectl -n ingress-nginx patch deployment ingress-nginx-controller --type=merge \
+            -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true","kubernetes.io/os":"linux"}}}}}'
+          kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s
+
+      - name: metrics-server (para o HPA de production)
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
+      - name: Sealed Secrets com a chave do repositorio
+        env:
+          SEALED_KEY: ${{ secrets.SEALED_SECRETS_KEY }}
+        run: |
+          # a chave existe ANTES do controller: ele a adota em vez de gerar outra,
+          # e os segredos selados no Git abrem neste cluster efemero
+          printf '%s\n' "$SEALED_KEY" > "$RUNNER_TEMP/ss.key"
+          kubectl -n kube-system create secret tls sealed-secrets-chave-repo \
+            --cert=gitops/sealed-secrets/pub-cert.pem --key="$RUNNER_TEMP/ss.key"
+          rm -f "$RUNNER_TEMP/ss.key"
+          kubectl -n kube-system label secret sealed-secrets-chave-repo sealedsecrets.bitnami.com/sealed-secrets-key=active
+          kubectl apply -f https://github.com/bitnami-labs/sealed-secrets/releases/latest/download/controller.yaml
+          kubectl -n kube-system rollout status deployment/sealed-secrets-controller --timeout=180s
+
+      - name: ArgoCD
+        run: |
+          kubectl create namespace argocd
+          kubectl apply -n argocd --server-side --force-conflicts \
+            -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+          kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=300s
+          kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+          kubectl -n argocd rollout status deployment/argocd-server --timeout=300s
+          kubectl -n argocd get pods
+
+      - name: Hosts locais
+        run: echo "127.0.0.1 loja.local staging.loja.local" | sudo tee -a /etc/hosts
+
+      - name: Executar o roteiro e capturar evidencias
+        run: bash scripts/checkpoint-02.sh
+
+      - name: Diagnostico em caso de falha
+        if: failure()
+        run: |
+          kubectl -n argocd get applications -o yaml | sed -n '/status:/,$p' | head -n 150 || true
+          for ns in staging production; do
+            kubectl -n $ns get all,sealedsecret,secret,pvc,ingress -o wide || true
+            kubectl -n $ns describe pods | tail -n 60 || true
+          done
+          kubectl -n kube-system logs deploy/sealed-secrets-controller --tail=40 || true
+          kubectl -n argocd logs statefulset/argocd-application-controller --tail=60 || true
+
+      - name: Publicar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencias-checkpoint-02-${{ github.sha }}
+          path: evidencias/checkpoint-02.log
+          retention-days: 30
