@@ -1,0 +1,21 @@
+[Unit]
+Description=ufla-devops-shop (API FastAPI)
+Documentation=https://github.com/rdurelli/ufla-devops-shop/blob/main/docs/aplicacao.md
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=ufla-shop
+Group=ufla-shop
+WorkingDirectory=/opt/ufla-shop
+EnvironmentFile=/etc/ufla-shop.env
+# so em 127.0.0.1: de fora, quem atende e o Nginx
+ExecStart=/opt/ufla-shop/.venv/bin/uvicorn app:api --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
