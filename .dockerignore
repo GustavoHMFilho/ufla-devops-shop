@@ -10,3 +10,8 @@ tests
 docs
 analises
 alunos
+# Terraform: o state guarda a senha do banco; nunca vai para o contexto de build
+infra
+.terraform
+*.tfstate*
+evidencias
