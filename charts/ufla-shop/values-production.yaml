@@ -1,0 +1,18 @@
+ambiente: production
+
+app:
+  versao: "v1"
+
+ingress:
+  host: loja.local
+
+hpa:
+  habilitado: true
+  min: 2
+  max: 6
+  cpuAlvo: 50
+
+segredo:
+  # selado com gitops/sealed-secrets/pub-cert.pem para production/ufla-shop-secret
+  encryptedData:
+    POSTGRES_PASSWORD: AgDAP8gyD4shmPvC6+lPT11whOkFbQ4hMeQ4tgQ+urilbylQuKvZ4TfqF7DyJnbfLkuYk08bMcB0asTXTC9jxA2kVi3e44YIRRTYp0/lKR0RqZqSeJoisof7GLZw1sfFFMUkMq+OSOt/Jzl1XlMuKH0c1dbDyIsa0LzuNHTNv0Er1m5/EipY8BEFPiHlNd5QxsOOHGFJ3HJZAKV9aXwg9QiFZp+9ywMxeEp++hVele/F/5jUqZt/fNuJBR0aMUmGv6AgPR7gz5aLq+lny2XVU+WWiEvO29dp2rkePafPK9LrfpQ2/d3Z7sqVZARV8iglSKxXw5zIQrO6nJbXcBfGivgwcHiyXaCHF1ZcsS4UXaJI6+uvCL2jlZo3U5hgrdH7icERGIBl5rL31MxBSkaoZ3/N14lQ5EA8XQLLlUUpIP29jI0uSXptkfRfvkSe9ddTcD1ntnWDBFbEEIN59Ust5FBT4Ky8LhaZCl+IwSXIQIp1wWltHWciubRPeK2BnPohNbSNj3b/Ukpm+YgJSIhIt0eNHhs1YxxL7t+heo0QTFvqh7sabTFua+PuuzgzLSifbktAXE4O487arKO6G9iBGabABrhPWCJ9TcwSWr47cjQJoLrs95Zs88Lh4Tnc3uv9JrRVUtIwbNqw16ipIu4Z9g5xn59McW/hITq7DVha0mUxci2k0ueogqWnW/p0rgk2nfpbIdYkL4MyAV+BpXFGrw7Xc7MSWymkuIdWVJ1XHyTf2A==

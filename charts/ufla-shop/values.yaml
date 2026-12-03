@@ -1,0 +1,49 @@
+# Valores BASE. Cada ambiente sobrescreve so o que muda:
+#   values-staging.yaml     -> Application ufla-shop-staging
+#   values-production.yaml  -> Application ufla-shop-production
+ambiente: base
+
+# usado so quando o HPA esta desligado
+replicas: 1
+
+imagem:
+  # o MESMO artefato publicado pelo pipeline do checkpoint 1 (tag imutavel)
+  repositorio: ghcr.io/gustavohmfilho/ufla-devops-shop
+  tag: sha-284ed72
+  pullPolicy: IfNotPresent
+
+app:
+  versao: "v1"
+  cacheTtl: 30
+
+recursos:
+  api:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+postgres:
+  imagem: postgres:16-alpine
+  banco: loja
+  usuario: postgres
+  armazenamento: 1Gi
+  recursos:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+ingress:
+  habilitado: true
+  classe: nginx
+  host: loja.local
+
+hpa:
+  habilitado: false
+  min: 2
+  max: 6
+  cpuAlvo: 50
+
+# Segredo SELADO (Sealed Secrets). So o controller do cluster, com a chave
+# privada, abre isto. Cada ambiente tem o seu: o selo e preso a
+# namespace/nome (escopo strict) e nao abre em outro namespace.
+segredo:
+  nome: ufla-shop-secret
+  encryptedData: {}

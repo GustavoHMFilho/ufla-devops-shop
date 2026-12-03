@@ -1,0 +1,27 @@
+ambiente: staging
+replicas: 1
+
+app:
+  versao: "v1-staging"
+
+recursos:
+  api:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 250m, memory: 192Mi}
+
+postgres:
+  armazenamento: 512Mi
+  recursos:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 250m, memory: 256Mi}
+
+ingress:
+  host: staging.loja.local
+
+hpa:
+  habilitado: false
+
+segredo:
+  # selado com gitops/sealed-secrets/pub-cert.pem para staging/ufla-shop-secret
+  encryptedData:
+    POSTGRES_PASSWORD: AgCIeDO4NUmNu7xA5K4ZU0FlmTDNTRW2EWX1v9nnHKevVYqNXBqXN6xJIBpIe5hUKK+qk7orCGJN8JIFXFgXINNTmqgb0vnReJ1Qcry5tS3+0QCzfQdrTgwwBgg/0N4kMh/eYk4naQ3GjriSxj8dsTuCwcuzu74AYOq4x/gYH19JSiwlnbu2zMc4lk7aA+r6hmGbFajFZbokH0j8Uehgp+0jYxfnljYDkGLRaLmeDYAXra+mVKWV5tVms04MAf+uB41fRLskeby4xIEgbg3L//RZIge7yVfX4scPJyhQJVCAHe/n8jjc3BUJRB3CKsDJUS8qFy0aHokQgdhRAlPiIGkAdY5C9r8jxQZl4v0+tSQTu3ZeffOEl2K9Ksh9kD7VIuvoBzqZM6fh9clT6jZemVi1tTwKzW1xQ/5aj7nEhgX4wKvIgjDHazcC9cjeC/uwmM6xjWgwJqKCGs5337dCpA5Aa7I0dAvxYoTPxXhOwIu/ZanCoKcLGQAU04/n3I2nUYj2wiD+4wkLhcMFaGDzXvBTaX79YFkK9OhatLch6tU0Ap70Ix+LMaUZHaNjG+Y02YyrOFITVlj50cAD8VopuUj4VFlLCztC7Qf0h5VKu9C1z4KQNYK+WtSZdNan515MLi6dN87kAmnTKiil7Z4EJ+nASaC0z5xk++xBoypXGwr8Aq2P1oGANQOW+t/5YGI1iHf9PqqvBTLYay9Axj8tKbVFlTk24ldxmXBSxrtDasZa2w==
