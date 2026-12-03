@@ -1,6 +1,7 @@
-# Application do ArgoCD para o ambiente production.
-# O cluster so muda por commit nesta branch: o ArgoCD le o chart + values do Git
-# e aplica. prune remove o que saiu do Git; selfHeal desfaz alteracao manual.
+# Application do Argo CD para o ambiente production.
+# O cluster so muda por commit: o Argo CD le o chart + values do Git e aplica.
+# prune remove o que saiu do Git; selfHeal desfaz alteracao manual.
+# (o plataforma.sh troca repoURL/targetRevision pelo repositorio e revisao do clone)
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -12,7 +13,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/GustavoHMFilho/ufla-devops-shop.git
-    targetRevision: checkpoint-02
+    targetRevision: main
     path: charts/ufla-shop
     helm:
       releaseName: ufla-shop
@@ -28,8 +29,8 @@ spec:
     syncOptions:
       - CreateNamespace=true
     retry:
-      limit: 5
+      limit: 10
       backoff:
         duration: 5s
         factor: 2
-        maxDuration: 1m
+        maxDuration: 2m
