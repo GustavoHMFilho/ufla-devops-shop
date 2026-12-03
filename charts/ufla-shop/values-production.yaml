@@ -1,7 +1,7 @@
 ambiente: production
 
 app:
-  versao: "v2"
+  versao: "v1"
 
 ingress:
   host: loja.local
