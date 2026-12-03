@@ -1,0 +1,45 @@
+# Contexto de build: so entra o que a imagem usa (requirements.txt, app/, static/).
+
+# Git e CI
+.git
+.github
+.gitignore
+
+# Ambientes e caches Python
+.venv
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+
+# Testes e dependencias de desenvolvimento
+tests
+requirements-dev.txt
+pyproject.toml
+
+# Dados locais e segredos -- nunca dentro da imagem
+*.db
+*.db-journal
+.env
+.env.*
+*.pem
+*.key
+dados
+
+# Entregas das outras atividades e documentacao
+docs
+analises
+alunos
+ambiente.txt
+scripts
+systemd
+nginx
+*.md
+
+# O proprio build
+Dockerfile*
+.dockerignore
