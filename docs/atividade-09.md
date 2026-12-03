@@ -22,5 +22,7 @@ kubectl -n ufla-shop rollout undo deployment/ufla-shop
 
 ## Evidência
 
-- Execução automatizada: PENDENTE
-- Artifact: `evidencias-atividade-09-<commit>`
+- Execução automatizada: https://github.com/GustavoHMFilho/ufla-devops-shop/actions/runs/47024627398
+- Resultado: pipeline verde; reconciliação concluída em `4803 ms`.
+- Scheduler: 3 pods em `atividade-09-worker` e 3 em `atividade-09-worker2` após a escala.
+- Artifact: `evidencias-atividade-09-40e3132465daf18d7438e6c78d44dff9bf3c06b8`
