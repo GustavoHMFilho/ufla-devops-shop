@@ -1,0 +1,18 @@
+{{- if and .Values.observabilidade.habilitada (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+# Diz ao Prometheus (kube-prometheus-stack) para raspar GET /metrics da API.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ufla-shop
+  labels:
+    {{- include "ufla.labels" . | nindent 4 }}
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: ufla-shop
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.observabilidade.intervalo }}
+{{- end }}

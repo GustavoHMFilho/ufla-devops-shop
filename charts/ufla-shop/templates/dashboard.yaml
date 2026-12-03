@@ -1,0 +1,14 @@
+{{- if .Values.observabilidade.habilitada }}
+# O sidecar do Grafana (kube-prometheus-stack) importa todo ConfigMap com o
+# rotulo grafana_dashboard=1: o painel e versionado junto com a aplicacao.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ufla-shop-dashboard
+  labels:
+    {{- include "ufla.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  golden-signals.json: |-
+{{ .Files.Get "dashboards/golden-signals.json" | indent 4 }}
+{{- end }}

@@ -4,6 +4,7 @@ metadata:
   name: ufla-shop
   labels:
     {{- include "ufla.labels" . | nindent 4 }}
+    app: ufla-shop          # o ServiceMonitor seleciona por este rotulo
 spec:
   type: ClusterIP
   selector:

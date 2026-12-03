@@ -1,0 +1,52 @@
+{{- if and .Values.observabilidade.habilitada (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+{{- $o := .Values.observabilidade }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ufla-shop
+  labels:
+    {{- include "ufla.labels" . | nindent 4 }}
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: ufla-shop.red
+      rules:
+        # trafego de usuario: as probes do kubelet (/health, /ready) ficam fora
+        - record: ufla_shop:http_requests:rate2m
+          expr: sum by (namespace) (rate(http_requests_total{route!~"/health|/ready"}[2m]))
+        - record: ufla_shop:http_errors_5xx:rate2m
+          expr: sum by (namespace) (rate(http_requests_total{route!~"/health|/ready",status=~"5.."}[2m]))
+        - record: ufla_shop:http_errors_5xx:ratio2m
+          expr: ufla_shop:http_errors_5xx:rate2m / ufla_shop:http_requests:rate2m
+        - record: ufla_shop:http_latency_p95:2m
+          expr: histogram_quantile(0.95, sum by (namespace, le) (rate(http_request_duration_seconds_bucket{route!~"/health|/ready"}[2m])))
+
+        - alert: UflaShopErros5xxAltos
+          # mais de {{ $o.alerta5xx.limiar }} das respostas com 5xx, com trafego minimo
+          # (2 erros em 3 requisicoes de madrugada nao acordam ninguem)
+          expr: |
+            ufla_shop:http_errors_5xx:ratio2m > {{ $o.alerta5xx.limiar }}
+            and ufla_shop:http_requests:rate2m > {{ $o.alerta5xx.trafegoMinimo }}
+          for: {{ $o.alerta5xx.para }}
+          labels:
+            severity: critical
+            servico: ufla-shop
+          annotations:
+            summary: "ufla-shop: {{ "{{" }} $value | humanizePercentage {{ "}}" }} das respostas com erro 5xx em {{ "{{" }} $labels.namespace {{ "}}" }}"
+            description: >-
+              A fracao de respostas 5xx esta acima de {{ $o.alerta5xx.limiar }} ha mais de
+              {{ $o.alerta5xx.para }}. Usuarios estao recebendo erro. Veja o painel
+              "ufla-shop — Golden signals" (paineis "Erros 5xx por rota" e "Taxa de erro 5xx").
+            runbook_url: {{ $o.runbookUrl | quote }}
+
+        - alert: UflaShopLatenciaAlta
+          expr: ufla_shop:http_latency_p95:2m > {{ $o.alertaLatencia.p95Segundos }}
+          for: {{ $o.alertaLatencia.para }}
+          labels:
+            severity: warning
+            servico: ufla-shop
+          annotations:
+            summary: "ufla-shop: p95 de {{ "{{" }} $value | humanizeDuration {{ "}}" }} em {{ "{{" }} $labels.namespace {{ "}}" }}"
+            description: A latencia p95 passou de {{ $o.alertaLatencia.p95Segundos }}s por {{ $o.alertaLatencia.para }}.
+            runbook_url: {{ $o.runbookUrl | quote }}
+{{- end }}
