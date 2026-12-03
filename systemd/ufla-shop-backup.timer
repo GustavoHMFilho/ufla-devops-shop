@@ -1,0 +1,10 @@
+[Unit]
+Description=Agenda o backup do ufla-devops-shop todo dia as 3h
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+Unit=ufla-shop-backup.service
+
+[Install]
+WantedBy=timers.target
