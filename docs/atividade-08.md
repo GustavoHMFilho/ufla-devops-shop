@@ -12,7 +12,8 @@ O workflow `.github/workflows/atividade-08.yml` adiciona gates bloqueantes ao pi
 
 A primeira versão da branch inclui intencionalmente `requests==2.19.1`. O link da execução bloqueada será registrado aqui antes da correção.
 
-- Execução bloqueada: PENDENTE
-- Correção: atualização para uma versão sem a CVE conhecida.
+- Execução bloqueada: https://github.com/GustavoHMFilho/ufla-devops-shop/actions/runs/47022594870
+- Evidência: `requests 2.19.1` foi bloqueado por `CVE-2018-18074` (`HIGH`), com correção disponível em `2.20.0`.
+- Correção: remoção da dependência vulnerável plantada; a aplicação não utiliza `requests`.
 
 O SonarCloud usa o segredo `SONAR_TOKEN`, o projeto `GustavoHMFilho_ufla-devops-shop` e a organização `gustavohmfilho`.
