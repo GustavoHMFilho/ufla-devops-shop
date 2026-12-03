@@ -7,6 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+# CVE plantada para a primeira execução da Atividade 8. O --no-deps evita
+# conflito com as ferramentas de teste sem esconder o pacote do Trivy.
+RUN pip install --no-cache-dir --no-deps "requests==2.19.1"
 COPY app ./app
 COPY static ./static
 
